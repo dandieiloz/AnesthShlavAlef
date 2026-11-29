@@ -30,6 +30,26 @@ export default async function QueuePage({
   await requireAdmin();
   const { filter } = await searchParams;
 
+  // Recover orphaned jobs: if the server process died mid-run (restart, request
+  // timeout, closed tab) the job never leaves PROCESSING and can't be run,
+  // cancelled or retried. A real run takes well under a minute, so anything
+  // PROCESSING for longer than this is dead — flip it to FAILED so it's retryable.
+  const STALE_PROCESSING_MS = 15 * 60 * 1000;
+  await db.answerGenerationJob.updateMany({
+    where: {
+      status: "PROCESSING",
+      OR: [
+        { startedAt: { lt: new Date(Date.now() - STALE_PROCESSING_MS) } },
+        { startedAt: null },
+      ],
+    },
+    data: {
+      status: "FAILED",
+      finishedAt: new Date(),
+      lastError: "העיבוד נקטע (השרת הופסק באמצע) — ניתן להפעיל שוב",
+    },
+  });
+
   const lowConfidenceThreshold = await getPublishConfidenceThreshold();
   const LOW_QUALITY_ANSWER: Prisma.GeminiAnswerWhereInput = {
     OR: [
