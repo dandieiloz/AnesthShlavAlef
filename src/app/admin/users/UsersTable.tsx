@@ -20,6 +20,7 @@ export type UserRow = {
   lastActiveAt: string | null;
   lastVisitAt: string | null;
   attemptCount: number;
+  questionsAttempted: number;
   localPdfSet: boolean;
   successPercent: number | null;
   scoreDrillSolved: number;
@@ -39,7 +40,8 @@ type SortField =
   | "pdf"
   | "success"
   | "drillSolved"
-  | "attempts";
+  | "attempts"
+  | "questions";
 type SortOrder = "asc" | "desc";
 
 const DATE_FORMATTER = new Intl.DateTimeFormat("he-IL", {
@@ -66,6 +68,7 @@ const DEFAULT_SORT_ORDER: Record<SortField, SortOrder> = {
   success: "desc",
   drillSolved: "desc",
   attempts: "desc",
+  questions: "desc",
 };
 
 export function UsersTable({
@@ -189,6 +192,9 @@ export function UsersTable({
   }
 
   return (
+    // Own scroll container: <main> clips horizontal overflow, so the wide
+    // table must scroll inside here rather than spill past the page.
+    <div className="overflow-x-auto">
     <table className="w-full text-sm border-collapse">
       <thead>
         <tr className="border-b bg-muted/40">
@@ -203,6 +209,7 @@ export function UsersTable({
           <SortHeader field="profile" label="פרופיל" align="center" />
           <SortHeader field="pdf" label="PDF" align="center" />
           <SortHeader field="success" label="אחוז הצלחה" align="center" />
+          <SortHeader field="questions" label="שאלות שנוסו" align="center" />
           <SortHeader field="drillSolved" label="תרגול ציונים" align="center" />
           <SortHeader field="attempts" label="היסטוריה" align="center" />
           <th className="p-2 text-center text-muted-foreground whitespace-nowrap">פעולות</th>
@@ -341,6 +348,18 @@ export function UsersTable({
                 )}
               </td>
 
+              {/* Distinct questions attempted */}
+              <td
+                className="p-2 text-center text-muted-foreground whitespace-nowrap"
+                title={`${u.questionsAttempted} שאלות שונות · ${u.attemptCount} ניסיונות`}
+              >
+                {u.questionsAttempted > 0 ? (
+                  <span className="font-mono text-xs tabular-nums">{u.questionsAttempted}</span>
+                ) : (
+                  <span className="italic text-muted-foreground/50">—</span>
+                )}
+              </td>
+
               {/* Score-drill questions solved */}
               <td className="p-2 text-center text-muted-foreground whitespace-nowrap">
                 {u.scoreDrillSolved > 0 ? (
@@ -422,5 +441,6 @@ export function UsersTable({
         })}
       </tbody>
     </table>
+    </div>
   );
 }

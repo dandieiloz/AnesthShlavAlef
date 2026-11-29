@@ -23,6 +23,7 @@ const SORT_FIELDS = [
   "success",
   "drillSolved",
   "attempts",
+  "questions",
 ] as const;
 
 type SortField = (typeof SORT_FIELDS)[number];
@@ -30,6 +31,19 @@ type SortOrder = "asc" | "desc";
 
 function isSortField(v: string | undefined): v is SortField {
   return v !== undefined && SORT_FIELDS.includes(v as SortField);
+}
+
+// Distinct questions each user has attempted at least once (repeat attempts
+// of the same question count once).
+async function distinctQuestionCounts(ids: string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db.$queryRaw<Array<{ userId: string; count: number }>>`
+    SELECT "userId", COUNT(DISTINCT "questionId")::int AS count
+    FROM "Attempt"
+    WHERE "userId" = ANY(${ids}::text[])
+    GROUP BY "userId"
+  `;
+  return new Map(rows.map((r) => [r.userId, Number(r.count)]));
 }
 
 function daysAgo(days: number): Date {
@@ -138,6 +152,7 @@ export default async function AdminUsersPage({
   }>;
   let lastActiveByUser: Map<string, Date>;
   let lastVisitByUser: Map<string, Date> = new Map();
+  let questionsByUser: Map<string, number> | null = null;
 
   if (sort === "lastActive") {
     const candidateIds = await db.user.findMany({ where, select: { id: true } });
@@ -259,6 +274,22 @@ export default async function AdminUsersPage({
     const byId = new Map(fetched.map((u) => [u.id, u]));
     users = pageIds.map((id) => byId.get(id)!).filter(Boolean);
     lastActiveByUser = new Map();
+  } else if (sort === "questions") {
+    const candidateIds = await db.user.findMany({ where, select: { id: true } });
+    const ids = candidateIds.map((u) => u.id);
+    const counts = await distinctQuestionCounts(ids);
+    const metric = (id: string): number => counts.get(id) ?? 0;
+    const sorted = [...ids].sort((a, b) =>
+      order === "asc" ? metric(a) - metric(b) : metric(b) - metric(a),
+    );
+    const pageIds = sorted.slice(0, LIMIT);
+    const fetched = pageIds.length
+      ? await db.user.findMany({ where: { id: { in: pageIds } }, select: userSelect })
+      : [];
+    const byId = new Map(fetched.map((u) => [u.id, u]));
+    users = pageIds.map((id) => byId.get(id)!).filter(Boolean);
+    questionsByUser = counts;
+    lastActiveByUser = new Map();
   } else {
     const orderBy =
       sort === "name"
@@ -325,7 +356,11 @@ export default async function AdminUsersPage({
   const correctCountByUser = new Map<string, number>(
     correctStats.map((row) => [row.userId, row._count._all]),
   );
-  if (sort !== "lastActive") {    lastActiveByUser = new Map(
+  if (questionsByUser === null) {
+    questionsByUser = await distinctQuestionCounts(userIds);
+  }
+  if (sort !== "lastActive") {
+    lastActiveByUser = new Map(
       attemptStats
         .filter((r): r is typeof r & { _max: { createdAt: Date } } => r._max.createdAt !== null)
         .map((r) => [r.userId, r._max.createdAt]),
@@ -384,6 +419,7 @@ export default async function AdminUsersPage({
     lastActiveAt: lastActiveByUser.get(u.id)?.toISOString() ?? null,
     lastVisitAt: lastVisitByUser.get(u.id)?.toISOString() ?? null,
     attemptCount: attemptCountByUser.get(u.id) ?? 0,
+    questionsAttempted: questionsByUser?.get(u.id) ?? 0,
     localPdfSet: u.localPdfSetAt !== null,
     scoreDrillSolved: u.scoreDrillSolved,
     successPercent: (() => {

@@ -609,6 +609,7 @@ export function QuestionsTable({
       {questions.length === 0 ? (
         <p className="text-sm text-muted-foreground py-8 text-center">לא נמצאו שאלות התואמות את הסינון.</p>
       ) : (
+        <div className="overflow-x-auto">
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="border-b bg-muted/40">
@@ -873,6 +874,7 @@ export function QuestionsTable({
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );
