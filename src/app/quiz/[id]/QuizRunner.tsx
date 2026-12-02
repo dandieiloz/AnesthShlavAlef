@@ -20,15 +20,28 @@ import {
   BarChart2,
   Bookmark,
   BookmarkCheck,
+  Check,
   CheckCircle2,
   ClipboardList,
+  Flame,
   HelpCircle,
+  Keyboard,
   ListChecks,
   Loader2,
+  MoreVertical,
   RotateCcw,
   X,
   XCircle,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { QuizResultSummary, groupResultsByChapter } from "@/components/quizzes/QuizResultSummary";
 import { AnswerExplanation } from "@/components/AnswerExplanation";
 import { ReportAnswerForm } from "@/components/ReportAnswerForm";
 import { QuestionImage } from "@/components/QuestionImage";
@@ -146,6 +159,18 @@ export function QuizRunner(props: Props) {
   // effect so the initial render can't overwrite a saved snapshot with empty
   // state before it has been rehydrated.
   const sessionRestoredRef = useRef(false);
+  // Consecutive correct answers in this session (immediate mode only).
+  const [runStreak, setRunStreak] = useState(0);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Keyboard shortcuts: the handler closes over render-time state and the
+  // handlers defined below the early returns, so it is rebuilt every render
+  // and a single window listener forwards to the latest one.
+  const keyHandlerRef = useRef<((e: KeyboardEvent) => void) | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyHandlerRef.current?.(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Load persisted mode after mount (avoid SSR/CSR mismatch) and, for full
   // mode, rehydrate any in-progress draft so progress survives navigation,
@@ -309,6 +334,8 @@ export function QuizRunner(props: Props) {
   const progressPct = totalForProgress > 0 ? Math.round((answered / totalForProgress) * 100) : 0;
 
   // ── Finished ────────────────────────────────────────────────────────────
+  // Re-armed below once a question is on screen.
+  keyHandlerRef.current = null;
   if (queue.length === 0 && !hasMore && !refillInFlight.current) {
     const skippedQs = past.filter((p) => p.chosen === null).map((p) => p.question);
     const answeredEntries = past.filter((p) => p.chosen !== null);
@@ -321,30 +348,46 @@ export function QuizRunner(props: Props) {
     // answers inline, jump straight to the celebratory finished screen
     // (existing behavior preserved).
     if (mode === "immediate" && (finishConfirmed || hasNothingToReview)) {
-      const accuracyPct = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+      const chapterResults = groupResultsByChapter(
+        answeredEntries.map((p) => ({
+          chapter: p.question.chapter,
+          isCorrect:
+            p.chosen === p.question.answer.correctAnswer ||
+            p.question.answer.acceptedAnswers.includes(p.chosen!),
+        })),
+      );
       return (
-        <div className="mx-auto max-w-lg animate-fade-in py-16 text-center">
-          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-success/10">
-            <CheckCircle2 className="h-8 w-8 text-success" />
+        <div className="mx-auto max-w-lg animate-fade-in space-y-6 py-6 sm:py-10">
+          <div className="text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-success/10">
+              <CheckCircle2 className="h-7 w-7 text-success" />
+            </div>
+            <h1 className="font-display text-3xl font-bold">{t.finishedTitle}</h1>
+            <p className="mt-1 text-sm text-muted-foreground" dir="auto">{props.quizName}</p>
           </div>
-          <h1 className="font-display text-3xl font-bold">{t.finishedTitle}</h1>
-          <p className="mt-3 text-muted-foreground">
-            {t.finishedSummary(correct, answered, accuracyPct)}
-          </p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
-            <Button asChild size="lg">
+          <QuizResultSummary
+            quizId={props.quizId}
+            correct={correct}
+            total={answered}
+            chapters={chapterResults}
+            t={t}
+            chapterLabel={common.chapter}
+          >
+            <Button asChild size="lg" variant={correct < answered ? "outline" : "default"} className="sm:flex-1">
               <Link href={`/quiz/${props.quizId}/review`} className="gap-2">
                 <ClipboardList className="h-4 w-4" />
                 {t.reviewAnswers}
               </Link>
             </Button>
-            <Button asChild variant="outline" size="lg">
-              <Link href="/study" className="gap-2">
+          </QuizResultSummary>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button asChild variant="ghost">
+              <Link href="/progress" className="gap-2">
                 <BarChart2 className="h-4 w-4" />
                 {t.backToStats}
               </Link>
             </Button>
-            <Button asChild variant="ghost" size="lg">
+            <Button asChild variant="ghost">
               <Link href="/study/new">{t.newQuiz}</Link>
             </Button>
           </div>
@@ -526,11 +569,19 @@ export function QuizRunner(props: Props) {
     setSubmitting(true);
 
     // Optimistic counters; server confirms in background.
-    const isCorrect = chosen === current!.answer.correctAnswer;
+    const isCorrect =
+      chosen === current!.answer.correctAnswer || current!.answer.acceptedAnswers.includes(chosen);
     setAnswered((n) => n + 1);
     if (isCorrect) setCorrect((n) => n + 1);
 
     if (mode === "immediate") {
+      setRunStreak((s) => (isCorrect ? s + 1 : 0));
+      // A short tap for right, a double buzz for wrong (phones that support it).
+      try {
+        navigator.vibrate?.(isCorrect ? 15 : [30, 60, 30]);
+      } catch {
+        /* unsupported */
+      }
       setRevealed(true);
       setRevealedQuestionId(questionId);
       const payload = {
@@ -587,7 +638,10 @@ export function QuizRunner(props: Props) {
       }
       return;
     }
-    // Live immediate-mode advance after revealing the answer.
+    // Live immediate-mode advance after revealing the answer. The reveal can
+    // leave the page scrolled deep into the explanation: start the next
+    // question from the top.
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "smooth" });
     setPast((prev) => [...prev, { question: current!, chosen: chosen! }]);
     setQueue((prev) => prev.slice(1));
     setChosen(null);
@@ -803,9 +857,98 @@ export function QuizRunner(props: Props) {
   const showReveal = displayRevealed && (isViewingPast || mode === "immediate");
   const canGoPrev = past.length > 0 && (viewingIndex === -1 || viewingIndex > 0);
   const skippedRemaining = past.filter((p) => p.chosen === null).map((p) => p.question);
+  const isViewingAnsweredPast = isViewingPast && pastEntry !== null && pastEntry.chosen !== null;
+
+  // What the main button (and Enter) does right now; mirrors the button below.
+  const primaryAction: (() => void) | null = displayRevealed
+    ? handleNext
+    : isViewingSkipped
+      ? () => requeueSkipped([pastEntry!.question])
+      : isViewingAnsweredPast
+        ? () => setViewingIndex(viewingIndex < past.length - 1 ? viewingIndex + 1 : -1)
+        : chosen && !submitting
+          ? () => handleSubmit()
+          : null;
+
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const el = e.target as HTMLElement | null;
+    const isRadio = el instanceof HTMLInputElement && el.type === "radio";
+    if (el && !isRadio && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    // Leave keys alone while a dialog or menu is open.
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+
+    if (e.key === "?") {
+      e.preventDefault();
+      setShortcutsOpen(true);
+      return;
+    }
+
+    const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
+    if (digit) {
+      const k = OPTION_KEYS[Number(digit[1]) - 1];
+      const isEliminated = eliminated[display.id]?.includes(k) ?? false;
+      if (e.shiftKey) {
+        if (!displayRevealed && !isViewingPast) {
+          e.preventDefault();
+          toggleEliminated(display.id, k);
+        }
+        return;
+      }
+      if (displayRevealed || isEliminated) return;
+      if (isViewingPast) {
+        if (mode === "full" && isViewingAnsweredPast) changePastAnswer(display.id, k);
+        return;
+      }
+      e.preventDefault();
+      setChosen(k);
+      return;
+    }
+
+    const nextKey = props.uiLocale === "he" ? "ArrowLeft" : "ArrowRight";
+    const prevKey = props.uiLocale === "he" ? "ArrowRight" : "ArrowLeft";
+    switch (e.key) {
+      case "Enter":
+        // A focused button or link handles Enter itself.
+        if (el && /^(BUTTON|A)$/.test(el.tagName)) return;
+        if (primaryAction) {
+          e.preventDefault();
+          primaryAction();
+        }
+        return;
+      case "ArrowUp":
+      case "ArrowDown":
+        if (isRadio) e.preventDefault();
+        return;
+    }
+    if (e.key === nextKey || e.key === prevKey) {
+      if (isRadio) e.preventDefault();
+      if (e.key === prevKey) {
+        if (canGoPrev) handlePrev();
+      } else if (displayRevealed || isViewingAnsweredPast) {
+        primaryAction?.();
+      }
+      return;
+    }
+    if (e.code === "KeyB") {
+      document.querySelector<HTMLButtonElement>("[data-quiz-bookmark]")?.click();
+    } else if (e.code === "KeyS" && current && !displayRevealed) {
+      handleSkip();
+    }
+  };
+
+  const shortcutRows: [string[], string][] = [
+    [["1", "2", "3", "4"], t.shortcutSelect],
+    [["Shift", "1–4"], t.shortcutEliminate],
+    [["Enter"], t.shortcutSubmit],
+    [props.uiLocale === "he" ? ["→", "←"] : ["←", "→"], t.shortcutNav],
+    [["B"], t.shortcutBookmark],
+    [["S"], t.shortcutSkip],
+    [["?"], t.shortcutHelp],
+  ];
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-3xl pb-24 sm:pb-0">
       <div className="space-y-5">
         {/* Focus bar: replaces the site header while answering questions */}
         <div className="sticky top-0 z-30 -mx-4 -mt-5 space-y-1.5 sm:-mt-8 border-b bg-background/95 px-4 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-md">
@@ -822,6 +965,17 @@ export function QuizRunner(props: Props) {
               <span className="truncate font-medium text-foreground">{props.quizName}</span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {mode === "immediate" && runStreak >= 3 && (
+                <span
+                  key={runStreak}
+                  className="inline-flex animate-fade-in items-center gap-0.5 font-semibold text-orange-500"
+                  title={t.inARow(runStreak)}
+                  aria-label={t.inARow(runStreak)}
+                >
+                  <Flame className="h-3.5 w-3.5" />
+                  {runStreak}
+                </span>
+              )}
               <span>
                 {mode === "immediate"
                   ? t.progress(answered, props.totalQ, correct)
@@ -836,41 +990,40 @@ export function QuizRunner(props: Props) {
                 <ListChecks className="h-3.5 w-3.5" />
                 <span className="hidden min-[400px]:inline">{t.progressSummary}</span>
               </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    aria-label={t.quizOptions}
+                    title={t.quizOptions}
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                    {t.answerModeLabel}
+                  </DropdownMenuLabel>
+                  {(["immediate", "full"] as const).map((m) => (
+                    <DropdownMenuItem key={m} onSelect={() => changeMode(m)} className="gap-2">
+                      <Check className={`h-4 w-4 ${mode === m ? "opacity-100" : "opacity-0"}`} />
+                      {m === "immediate" ? t.modeImmediate : t.modeFull}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator className="hidden [@media(pointer:fine)]:block" />
+                  <DropdownMenuItem
+                    onSelect={() => setShortcutsOpen(true)}
+                    className="hidden gap-2 [@media(pointer:fine)]:flex"
+                  >
+                    <Keyboard className="h-4 w-4" />
+                    {t.shortcutsTitle}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
           <Progress value={progressPct} className="h-1.5" />
-        </div>
-
-        {/* Answer-mode toggle */}
-        <div
-          className="inline-flex rounded-md border bg-muted/40 p-0.5 text-xs"
-          role="group"
-          aria-label={t.modeAriaLabel}
-        >
-          <button
-            type="button"
-            onClick={() => changeMode("immediate")}
-            aria-pressed={mode === "immediate"}
-            className={`rounded px-3 py-1.5 transition-colors ${
-              mode === "immediate"
-                ? "bg-background font-medium shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {t.modeImmediate}
-          </button>
-          <button
-            type="button"
-            onClick={() => changeMode("full")}
-            aria-pressed={mode === "full"}
-            className={`rounded px-3 py-1.5 transition-colors ${
-              mode === "full"
-                ? "bg-background font-medium shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {t.modeFull}
-          </button>
         </div>
 
         {/* Chapter pill + bookmark + unsure */}
@@ -878,7 +1031,14 @@ export function QuizRunner(props: Props) {
           <Badge variant="secondary" className="text-xs">
             {common.chapter} {display.chapter.number}
           </Badge>
-          <span className="text-xs text-muted-foreground flex-1">{display.chapter.title}</span>
+          {mode === "full" && (
+            <Badge variant="outline" className="shrink-0 text-xs">
+              {t.modeFull}
+            </Badge>
+          )}
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={display.chapter.title}>
+            {display.chapter.title}
+          </span>
           {mode === "full" && (
             <UnsureToggle
               marked={unsureIds.has(display.id)}
@@ -1053,89 +1213,58 @@ export function QuizRunner(props: Props) {
                 );
               })}
 
-              {(() => {
-                const prevBtn = canGoPrev ? (
+              {/* Action bar: pinned to the bottom on phones (thumb reach, and
+                  always visible under a long explanation), inline on desktop. */}
+              <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:z-auto sm:mt-1 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+                <div className="mx-auto flex max-w-3xl items-center gap-2">
+                  {canGoPrev && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      onClick={handlePrev}
+                      className="shrink-0 gap-1.5 px-3 sm:px-6"
+                      aria-label={t.previousQuestion}
+                      title={t.previousQuestion}
+                    >
+                      <ArrowRight className="h-4 w-4 ltr:rotate-180" />
+                      <span className="hidden sm:inline">{t.previousQuestion}</span>
+                    </Button>
+                  )}
                   <Button
                     type="button"
-                    variant="outline"
+                    className="flex-1"
                     size="lg"
-                    onClick={handlePrev}
-                    className="w-full gap-1.5 sm:w-auto"
+                    disabled={!primaryAction}
+                    onClick={() => primaryAction?.()}
                   >
-                    <ArrowRight className="h-4 w-4 ltr:rotate-180" />
-                    {t.previousQuestion}
+                    {displayRevealed || isViewingAnsweredPast
+                      ? t.nextQuestion
+                      : isViewingSkipped
+                        ? t.answerSkipped
+                        : t.submitAnswer}
                   </Button>
-                ) : null;
-                const skipBtn = current ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="lg"
-                    onClick={handleSkip}
-                    className="w-full sm:w-auto"
-                  >
-                    {t.skipQuestion}
-                  </Button>
-                ) : null;
-                let mainBtn: React.ReactNode;
-                if (displayRevealed) {
-                  mainBtn = (
-                    <Button type="button" className="w-full sm:flex-1" size="lg" onClick={handleNext}>
-                      {t.nextQuestion}
-                    </Button>
-                  );
-                } else if (isViewingSkipped) {
-                  mainBtn = (
+                  {current && !displayRevealed && (
                     <Button
                       type="button"
-                      className="w-full sm:flex-1"
+                      variant="ghost"
                       size="lg"
-                      onClick={() => requeueSkipped([pastEntry!.question])}
+                      onClick={handleSkip}
+                      className="shrink-0 px-3 sm:px-6"
                     >
-                      {t.answerSkipped}
+                      {t.skipQuestion}
                     </Button>
-                  );
-                } else if (isViewingPast && pastEntry && pastEntry.chosen !== null) {
-                  // Full mode reviewing an already-answered past question:
-                  // walk forward through history (or back to the live queue)
-                  // without exposing correctness.
-                  mainBtn = (
-                    <Button
-                      type="button"
-                      className="w-full sm:flex-1"
-                      size="lg"
-                      onClick={() => {
-                        if (viewingIndex < past.length - 1) {
-                          setViewingIndex(viewingIndex + 1);
-                        } else {
-                          setViewingIndex(-1);
-                        }
-                      }}
-                    >
-                      {t.nextQuestion}
-                    </Button>
-                  );
-                } else {
-                  mainBtn = (
-                    <Button
-                      type="button"
-                      className="w-full sm:flex-1"
-                      size="lg"
-                      disabled={!chosen || submitting}
-                      onClick={handleSubmit}
-                    >
-                      {t.submitAnswer}
-                    </Button>
-                  );
-                }
-                return (
-                  <div className="mt-1 flex flex-col gap-2 sm:flex-row">
-                    {prevBtn}
-                    {mainBtn}
-                    {skipBtn}
-                  </div>
-                );
-              })()}
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(true)}
+                className="mx-auto hidden items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground [@media(pointer:fine)]:sm:flex"
+              >
+                <Keyboard className="h-3.5 w-3.5" />
+                {t.shortcutsHint}
+              </button>
             </form>
           </CardContent>
         </Card>
@@ -1230,23 +1359,52 @@ export function QuizRunner(props: Props) {
               />
 
               {/* Advance to the next question straight from the bottom of the
-                  reveal, so the user doesn't have to scroll back up. */}
-              <Separator className="opacity-50" />
-              <Button
-                type="button"
-                className="w-full"
-                size="lg"
-                onClick={() => {
-                  handleNext();
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-              >
-                {t.nextQuestion}
-              </Button>
+                  reveal, so the user doesn't have to scroll back up. Phones
+                  have the pinned action bar instead. */}
+              <div className="hidden space-y-5 sm:block">
+                <Separator className="opacity-50" />
+                <Button
+                  type="button"
+                  className="w-full"
+                  size="lg"
+                  onClick={() => {
+                    handleNext();
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  {t.nextQuestion}
+                </Button>
+              </div>
             </CardContent>
           </Card>
         )}
       </div>
+
+      <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Keyboard className="h-5 w-5" />
+              {t.shortcutsTitle}
+            </DialogTitle>
+            <DialogDescription className="sr-only">{t.shortcutsTitle}</DialogDescription>
+          </DialogHeader>
+          <dl className="space-y-2.5 text-sm">
+            {shortcutRows.map(([keys, label]) => (
+              <div key={label} className="flex items-center justify-between gap-4">
+                <dt>{label}</dt>
+                <dd className="flex shrink-0 gap-1" dir="ltr">
+                  {keys.map((k) => (
+                    <kbd key={k} className="min-w-6 rounded border bg-muted px-1.5 py-0.5 text-center font-mono text-xs">
+                      {k}
+                    </kbd>
+                  ))}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </DialogContent>
+      </Dialog>
 
       <ProgressSummaryDialog
         open={summaryOpen}
@@ -1342,6 +1500,8 @@ function BookmarkToggle({
       type="button"
       onClick={toggle}
       disabled={pending}
+      data-quiz-bookmark
+      aria-pressed={bookmarked}
       title={bookmarked ? labels.remove : labels.add}
       className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
         bookmarked

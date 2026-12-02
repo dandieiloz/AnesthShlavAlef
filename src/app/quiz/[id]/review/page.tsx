@@ -31,6 +31,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere } from "@/lib/plan";
 import { getAnswerDistributions } from "@/lib/answer-distribution";
+import { QuizResultSummary, groupResultsByChapter } from "@/components/quizzes/QuizResultSummary";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
 
@@ -179,7 +180,6 @@ export default async function QuizReviewPage({
 
   const total = questions.length;
   const correct = [...attemptMap.values()].filter((a) => a.isCorrect).length;
-  const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
   const wrongCount = total - correct;
 
   const filtered = showWrongOnly
@@ -204,28 +204,6 @@ export default async function QuizReviewPage({
             </span>
           </div>
           <h1 className="font-display text-2xl font-bold">{t.title}</h1>
-          <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
-            <span className="flex items-center gap-1 text-success font-medium">
-              <CheckCircle2 className="h-4 w-4" />
-              {t.correct(correct)}
-            </span>
-            <span className="flex items-center gap-1 text-destructive font-medium">
-              <XCircle className="h-4 w-4" />
-              {t.wrong(wrongCount)}
-            </span>
-            <span>·</span>
-            <span
-              className={`font-semibold ${
-                accuracy >= 70
-                  ? "text-success"
-                  : accuracy >= 50
-                  ? "text-amber-500"
-                  : "text-destructive"
-              }`}
-            >
-              {t.accuracyPct(accuracy)}
-            </span>
-          </div>
         </div>
 
         {/* Filter toggle */}
@@ -248,13 +226,22 @@ export default async function QuizReviewPage({
         </div>
       </div>
 
-      {/* Progress bar summary */}
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-        <div
-          className="h-full rounded-full bg-success transition-all"
-          style={{ width: `${accuracy}%` }}
+      {/* Result summary: accuracy, chapter breakdown, redo mistakes */}
+      {!showWrongOnly && (
+        <QuizResultSummary
+          quizId={quiz.id}
+          correct={correct}
+          total={total}
+          chapters={groupResultsByChapter(
+            questions.map((q) => ({
+              chapter: { number: q.chapter.number, title: tQuestion.get(q.id)!.chapterTitle },
+              isCorrect: attemptMap.get(q.id)!.isCorrect,
+            })),
+          )}
+          t={dict.quiz}
+          chapterLabel={dict.common.chapter}
         />
-      </div>
+      )}
 
       {/* Question list */}
       {filtered.length === 0 ? (
@@ -313,9 +300,9 @@ export default async function QuizReviewPage({
                                 ? "bg-yellow-100 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-300"
                                 : "bg-rose-100 dark:bg-rose-900/30 text-rose-800 dark:text-rose-300"
                           }`}
-                          title={`${communityPercent}% הצליחו מתוך שאר המשתמשים`}
+                          title={t.othersCorrectTitle(communityPercent)}
                         >
-                          {communityCorrect}/{communityTotal} שאר המשתמשים
+                          {t.othersCorrect(communityCorrect, communityTotal)}
                         </span>
                       )}
                       {attempt.isCorrect ? (

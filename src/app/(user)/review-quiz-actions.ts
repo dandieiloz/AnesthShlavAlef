@@ -71,6 +71,54 @@ export async function createReviewQuizAction(formData: FormData) {
 }
 
 /**
+ * One-tap "redo my mistakes" from a finished quiz: a new quiz made of the
+ * questions whose latest answer in that quiz was wrong.
+ */
+export async function createRedoMistakesQuizAction(formData: FormData) {
+  const me = await requireUser();
+  const quizId = Number(formData.get("quizId"));
+  if (!Number.isInteger(quizId)) redirect("/quizzes");
+  const quiz = await db.quiz.findFirst({ where: { id: quizId, userId: me.id }, select: { name: true } });
+  if (!quiz) redirect("/quizzes");
+
+  const attempts = await db.attempt.findMany({
+    where: { userId: me.id, quizId },
+    orderBy: { createdAt: "desc" },
+    select: { questionId: true, isCorrect: true },
+  });
+  const latest = new Map<number, boolean>();
+  for (const a of attempts) if (!latest.has(a.questionId)) latest.set(a.questionId, a.isCorrect);
+  const wrongIds = [...latest].filter(([, ok]) => !ok).map(([id]) => id);
+
+  const planGate = await questionAccessWhere(me);
+  const usable = wrongIds.length
+    ? await db.question.findMany({
+        where: { id: { in: wrongIds }, AND: [planGate, hasUsableAnswerWhere] },
+        select: { id: true, chapterIds: true },
+      })
+    : [];
+  if (usable.length === 0) redirect(`/quiz/${quizId}/review`);
+
+  const picked = shuffle(usable);
+  const locale = await getLocale();
+  const baseName = `${reviewQuizBaseName("wrong", locale)}: ${quiz.name}`.slice(0, 180);
+  const existing = await db.quiz.findMany({ where: { userId: me.id }, select: { name: true } });
+  const names = new Set(existing.map((q) => q.name));
+  let name = baseName;
+  for (let i = 2; names.has(name); i++) name = `${baseName} (${i})`;
+
+  const created = await db.quiz.create({
+    data: {
+      userId: me.id,
+      name,
+      chapterIds: [...new Set(picked.flatMap((q) => q.chapterIds))],
+      questionIds: picked.map((q) => q.id),
+    },
+  });
+  redirect(`/quiz/${created.id}`);
+}
+
+/**
  * Record an answer given outside a quiz (re-testing on the question page or
  * the Saved tab). It counts as the latest attempt, so answering a mistake
  * correctly moves it off the "Got wrong" list.
