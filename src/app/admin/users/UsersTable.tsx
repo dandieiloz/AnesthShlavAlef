@@ -1,7 +1,17 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { Columns3 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { setUserRoleAction, setUserPlanAction, deleteUserAction, blockEmailAction, unblockEmailAction } from "./actions";
 import { formatRelativeTime } from "@/lib/format-time";
 import { useRelativeNow } from "@/lib/use-relative-now";
@@ -71,6 +81,82 @@ const DEFAULT_SORT_ORDER: Record<SortField, SortOrder> = {
   questions: "desc",
 };
 
+type ColumnKey = Exclude<SortField, "name"> | "actions";
+
+/** Hideable columns, in table order. The user column is always shown. */
+const COLUMNS: { key: ColumnKey; label: string }[] = [
+  { key: "role", label: "תפקיד" },
+  { key: "plan", label: "תוכנית" },
+  { key: "hospital", label: "בית חולים" },
+  { key: "residencyYear", label: "שנה" },
+  { key: "createdAt", label: "הצטרף" },
+  { key: "lastActive", label: "ענה לאחרונה" },
+  { key: "lastVisit", label: "ביקור אחרון" },
+  { key: "profile", label: "פרופיל" },
+  { key: "pdf", label: "PDF" },
+  { key: "success", label: "אחוז הצלחה" },
+  { key: "questions", label: "שאלות שנוסו" },
+  { key: "drillSolved", label: "תרגול ציונים" },
+  { key: "attempts", label: "היסטוריה" },
+  { key: "actions", label: "פעולות" },
+];
+
+const HIDDEN_COLUMNS_STORAGE_KEY = "admin-users-hidden-columns";
+
+const hiddenColumnsListeners = new Set<() => void>();
+let hiddenColumnsRaw: string | null | undefined; // undefined = not read yet
+
+function readHiddenColumnsRaw(): string | null {
+  if (hiddenColumnsRaw === undefined) {
+    try {
+      hiddenColumnsRaw = window.localStorage.getItem(HIDDEN_COLUMNS_STORAGE_KEY);
+    } catch {
+      hiddenColumnsRaw = null;
+    }
+  }
+  return hiddenColumnsRaw;
+}
+
+function subscribeHiddenColumns(cb: () => void) {
+  hiddenColumnsListeners.add(cb);
+  return () => hiddenColumnsListeners.delete(cb);
+}
+
+function parseHiddenColumns(raw: string | null): Set<ColumnKey> {
+  if (!raw) return new Set();
+  try {
+    const valid = new Set(COLUMNS.map((c) => c.key));
+    return new Set((JSON.parse(raw) as unknown[]).filter((k): k is ColumnKey => valid.has(k as ColumnKey)));
+  } catch {
+    return new Set();
+  }
+}
+
+function useHiddenColumns() {
+  // Server render (and hydration) shows every column; the saved choice applies right after.
+  const raw = useSyncExternalStore(subscribeHiddenColumns, readHiddenColumnsRaw, () => null);
+  const hidden = useMemo(() => parseHiddenColumns(raw), [raw]);
+
+  function update(next: Set<ColumnKey>) {
+    hiddenColumnsRaw = JSON.stringify([...next]);
+    try {
+      window.localStorage.setItem(HIDDEN_COLUMNS_STORAGE_KEY, hiddenColumnsRaw);
+    } catch {
+      // Storage unavailable: keep the in-memory choice.
+    }
+    hiddenColumnsListeners.forEach((cb) => cb());
+  }
+
+  function toggle(key: ColumnKey) {
+    const next = new Set(hidden);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    update(next);
+  }
+
+  return { hidden, toggle, showAll: () => update(new Set()) };
+}
+
 export function UsersTable({
   users,
   sort,
@@ -88,6 +174,8 @@ export function UsersTable({
   const [pendingId, setPendingId] = useState<string | null>(null);
   const relativeNowMs = useRelativeNow();
   const [, startTransition] = useTransition();
+  const { hidden, toggle: toggleColumn, showAll } = useHiddenColumns();
+  const show = (key: ColumnKey) => !hidden.has(key);
 
   function toggleRole(userId: string, currentRole: "USER" | "ADMIN") {
     const newRole: "USER" | "ADMIN" = currentRole === "ADMIN" ? "USER" : "ADMIN";
@@ -172,6 +260,7 @@ export function UsersTable({
     align?: "start" | "center";
     className?: string;
   }) {
+    if (field !== "name" && hidden.has(field)) return null;
     const alignClass = align === "center" ? "text-center" : "text-start";
     return (
       <th className={`p-2 ${alignClass} text-muted-foreground whitespace-nowrap ${className}`.trim()}>
@@ -194,6 +283,38 @@ export function UsersTable({
   return (
     // Own scroll container: <main> clips horizontal overflow, so the wide
     // table must scroll inside here rather than spill past the page.
+    <div className="space-y-2">
+    <div className="flex justify-end">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+            <Columns3 className="h-3.5 w-3.5" />
+            עמודות
+            {hidden.size > 0 && <span className="tabular-nums">({COLUMNS.length - hidden.size}/{COLUMNS.length})</span>}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuLabel className="text-xs">עמודות מוצגות</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {COLUMNS.map((c) => (
+            <DropdownMenuCheckboxItem
+              key={c.key}
+              checked={show(c.key)}
+              onCheckedChange={() => toggleColumn(c.key)}
+              onSelect={(e) => e.preventDefault()}
+            >
+              {c.label}
+            </DropdownMenuCheckboxItem>
+          ))}
+          {hidden.size > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={showAll}>הצג הכל</DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
     <div className="overflow-x-auto">
     <table className="w-full text-sm border-collapse">
       <thead>
@@ -212,7 +333,7 @@ export function UsersTable({
           <SortHeader field="questions" label="שאלות שנוסו" align="center" />
           <SortHeader field="drillSolved" label="תרגול ציונים" align="center" />
           <SortHeader field="attempts" label="היסטוריה" align="center" />
-          <th className="p-2 text-center text-muted-foreground whitespace-nowrap">פעולות</th>
+          {show("actions") && <th className="p-2 text-center text-muted-foreground whitespace-nowrap">פעולות</th>}
         </tr>
       </thead>
       <tbody>
@@ -247,7 +368,7 @@ export function UsersTable({
               </td>
 
               {/* Role badge */}
-              <td className="p-2 text-center">
+              {show("role") && <td className="p-2 text-center">
                 <span
                   className={`text-xs rounded px-2 py-0.5 ${
                     u.role === "ADMIN"
@@ -257,10 +378,10 @@ export function UsersTable({
                 >
                   {u.role === "ADMIN" ? "מנהל" : "משתמש"}
                 </span>
-              </td>
+              </td>}
 
               {/* Plan badge */}
-              <td className="p-2 text-center">
+              {show("plan") && <td className="p-2 text-center">
                 <span
                   className={`text-xs rounded px-2 py-0.5 ${
                     u.plan === "PAID"
@@ -270,25 +391,25 @@ export function UsersTable({
                 >
                   {u.plan === "PAID" ? "בתשלום" : "דמו"}
                 </span>
-              </td>
+              </td>}
 
               {/* Hospital */}
-              <td className="p-2 text-muted-foreground">
+              {show("hospital") && <td className="p-2 text-muted-foreground">
                 {u.hospitalName ?? <span className="italic text-muted-foreground/50">—</span>}
-              </td>
+              </td>}
 
               {/* Residency year */}
-              <td className="p-2 text-center text-muted-foreground">
+              {show("residencyYear") && <td className="p-2 text-center text-muted-foreground">
                 {u.residencyYear ?? <span className="italic text-muted-foreground/50">—</span>}
-              </td>
+              </td>}
 
               {/* Joined */}
-              <td className="p-2 text-muted-foreground whitespace-nowrap">
+              {show("createdAt") && <td className="p-2 text-muted-foreground whitespace-nowrap">
                 {DATE_FORMATTER.format(new Date(u.createdAt))}
-              </td>
+              </td>}
 
               {/* Last answered (attempt-based) */}
-              <td className="p-2 text-muted-foreground whitespace-nowrap">
+              {show("lastActive") && <td className="p-2 text-muted-foreground whitespace-nowrap">
                 {u.lastActiveAt ? (
                   <span title={DATE_TIME_FORMATTER.format(new Date(u.lastActiveAt))}>
                     {relativeNowMs === null
@@ -298,10 +419,10 @@ export function UsersTable({
                 ) : (
                   <span className="italic text-muted-foreground/50">—</span>
                 )}
-              </td>
+              </td>}
 
               {/* Last visit (any platform page load, ping-based) */}
-              <td className="p-2 text-muted-foreground whitespace-nowrap">
+              {show("lastVisit") && <td className="p-2 text-muted-foreground whitespace-nowrap">
                 {u.lastVisitAt ? (
                   <span title={DATE_TIME_FORMATTER.format(new Date(u.lastVisitAt))}>
                     {relativeNowMs === null
@@ -311,10 +432,10 @@ export function UsersTable({
                 ) : (
                   <span className="italic text-muted-foreground/50">—</span>
                 )}
-              </td>
+              </td>}
 
               {/* Profile status */}
-              <td className="p-2 text-center">
+              {show("profile") && <td className="p-2 text-center">
                 <span
                   className={`text-xs rounded px-2 py-0.5 ${
                     profileComplete
@@ -324,10 +445,10 @@ export function UsersTable({
                 >
                   {profileComplete ? "מלא" : "חסר"}
                 </span>
-              </td>
+              </td>}
 
               {/* Local PDF configured */}
-              <td className="p-2 text-center">
+              {show("pdf") && <td className="p-2 text-center">
                 <span
                   className={`text-xs rounded px-2 py-0.5 ${
                     u.localPdfSet
@@ -337,19 +458,19 @@ export function UsersTable({
                 >
                   {u.localPdfSet ? "מוגדר" : "לא מוגדר"}
                 </span>
-              </td>
+              </td>}
 
               {/* Success percentage */}
-              <td className="p-2 text-center text-muted-foreground whitespace-nowrap">
+              {show("success") && <td className="p-2 text-center text-muted-foreground whitespace-nowrap">
                 {u.successPercent !== null ? (
                   <span className="font-mono text-xs tabular-nums">{u.successPercent}%</span>
                 ) : (
                   <span className="italic text-muted-foreground/50">—</span>
                 )}
-              </td>
+              </td>}
 
               {/* Distinct questions attempted */}
-              <td
+              {show("questions") && <td
                 className="p-2 text-center text-muted-foreground whitespace-nowrap"
                 title={`${u.questionsAttempted} שאלות שונות · ${u.attemptCount} ניסיונות`}
               >
@@ -358,19 +479,19 @@ export function UsersTable({
                 ) : (
                   <span className="italic text-muted-foreground/50">—</span>
                 )}
-              </td>
+              </td>}
 
               {/* Score-drill questions solved */}
-              <td className="p-2 text-center text-muted-foreground whitespace-nowrap">
+              {show("drillSolved") && <td className="p-2 text-center text-muted-foreground whitespace-nowrap">
                 {u.scoreDrillSolved > 0 ? (
                   <span className="font-mono text-xs tabular-nums">{u.scoreDrillSolved}</span>
                 ) : (
                   <span className="italic text-muted-foreground/50">—</span>
                 )}
-              </td>
+              </td>}
 
               {/* History link */}
-              <td className="p-2 text-center">
+              {show("attempts") && <td className="p-2 text-center">
                 <div className="flex items-center justify-center gap-2">
                   <span
                     className="font-mono text-xs text-muted-foreground tabular-nums min-w-[2ch] text-end"
@@ -385,10 +506,10 @@ export function UsersTable({
                     צפייה
                   </Link>
                 </div>
-              </td>
+              </td>}
 
               {/* Role toggle */}
-              <td className="p-2 text-center">
+              {show("actions") && <td className="p-2 text-center">
                 <div className="flex flex-col gap-1 items-stretch">
                   <button
                     onClick={() => toggleRole(u.id, u.role)}
@@ -435,12 +556,13 @@ export function UsersTable({
                     {isPending ? "..." : u.blocked ? "בטל חסימה" : "חסום"}
                   </button>
                 </div>
-              </td>
+              </td>}
             </tr>
           );
         })}
       </tbody>
     </table>
+    </div>
     </div>
   );
 }

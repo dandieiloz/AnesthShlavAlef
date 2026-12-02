@@ -2,7 +2,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { LogOut, User, Settings, Home, ListChecks, TrendingUp, MessagesSquare, type LucideIcon } from "lucide-react";
+import { LogOut, User, Settings, Home, ListChecks, TrendingUp, MessagesSquare, Info, type LucideIcon } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,6 +40,7 @@ interface SiteHeaderClientProps {
     progress: string;
     display: string;
     forum: string;
+    about: string;
     admin: string;
     profile: string;
     signIn: string;
@@ -149,6 +150,8 @@ function MobileTabBar({ items, pathname, forumBadge, forumTitle }: { items: NavI
 export function SiteHeaderClient({ user, unseenResponseCount = 0, unreadForumCount = 0, signInAction, signOutAction, nav, progressMini }: SiteHeaderClientProps) {
   const pathname = usePathname();
   const NAV_LINKS = buildNavLinks(nav);
+  // Desktop top bar only; on phones it lives in the avatar menu (bottom bar is 4 tabs).
+  const ABOUT_LINK: NavItem = { href: "/about", label: nav.about, icon: Info, match: ["/about"] };
   const hasUnseen = unseenResponseCount > 0;
   const responseTitle = nav.adminResponseTitle ?? "יש תגובה מהצוות לדיווח שלך";
   const forumUnreadTitle = nav.forumUnreadTitle ?? "דיונים חדשים בחדר המתמחים";
@@ -177,6 +180,7 @@ export function SiteHeaderClient({ user, unseenResponseCount = 0, unreadForumCou
                     badgeTitle={l.href === "/forum" ? forumUnreadTitle : undefined}
                   />
                 ))}
+                <NavLink item={ABOUT_LINK} active={isActive(pathname, ABOUT_LINK)} />
                 {user.role === "ADMIN" && (
                   <NavLink item={{ href: "/admin", label: nav.admin, icon: Settings, match: ["/admin"] }} active={pathname.startsWith("/admin")} />
                 )}
@@ -250,6 +254,12 @@ export function SiteHeaderClient({ user, unseenResponseCount = 0, unreadForumCou
                             {unseenResponseCount} תגובות
                           </span>
                         )}
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild className="sm:hidden">
+                      <Link href="/about" className="flex cursor-pointer items-center gap-2">
+                        <Info className="h-4 w-4" />
+                        {nav.about}
                       </Link>
                     </DropdownMenuItem>
                     {user.role === "ADMIN" && (

@@ -110,6 +110,9 @@ export default async function HomePage() {
         </Button>
       </div>
 
+      {/* Community activity */}
+      <CommunityLine locale={locale} summary={community} emptyText={dict.dashboard.hospitalSummaryEmpty} />
+
       {/* Hero: next quiz + today */}
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="min-w-0 lg:col-span-2">
@@ -254,7 +257,6 @@ export default async function HomePage() {
 
       {/* Community */}
       <section className="space-y-4">
-        <CommunityLine locale={locale} summary={community} emptyText={dict.dashboard.hospitalSummaryEmpty} />
         <ForumPreview locale={locale} />
       </section>
     </div>

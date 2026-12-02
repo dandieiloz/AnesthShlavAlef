@@ -9,3 +9,6 @@ out
 .firebase
 prisma/migrations/*/migration.sql.bak
 textbook/*.pdf
+
+# local staging for bulk question import (exam content)
+/.import-work/
