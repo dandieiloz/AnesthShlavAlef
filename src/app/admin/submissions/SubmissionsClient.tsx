@@ -246,7 +246,7 @@ export function SubmissionCard({ submission }: { submission: SubmissionRow }) {
                         className="mt-1"
                       />
                       <div className="flex-1 space-y-1">
-                        <p className="text-sm font-medium">{q.stem}</p>
+                        <p className="text-sm font-medium whitespace-pre-line">{q.stem}</p>
                         <ol className="space-y-0.5 text-sm text-muted-foreground">
                           {[q.optionA, q.optionB, q.optionC, q.optionD].map((opt, oi) => (
                             <li key={oi}>

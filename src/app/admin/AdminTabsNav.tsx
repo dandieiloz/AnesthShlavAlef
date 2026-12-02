@@ -30,7 +30,7 @@ export function AdminTabsNav({ badges }: { badges?: Partial<Record<AdminTabHref,
 
   return (
     <nav aria-label="Admin sections" className="overflow-x-auto">
-      <div className="inline-flex min-w-full items-center gap-2 rounded-xl border bg-card p-1 text-sm text-muted-foreground sm:min-w-0">
+      <div className="inline-flex min-w-full items-center gap-2 rounded-xl border bg-card p-1 text-sm text-muted-foreground sm:flex sm:min-w-0 sm:flex-wrap">
         {ADMIN_TABS.map((tab) => {
           const active = isTabActive(pathname, tab.href);
           const count = badges?.[tab.href] ?? 0;

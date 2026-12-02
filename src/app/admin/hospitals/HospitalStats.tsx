@@ -6,7 +6,6 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  Legend,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -401,55 +400,107 @@ function ScatterTooltip({ active, payload }: any) {
 /* Activity stacked bars                                              */
 /* ------------------------------------------------------------------ */
 
+const ACTIVITY_ROW_PX = 30;
+
 function ActivityView({ rows }: { rows: HospitalRow[] }) {
+  // All hospitals with at least one user. Bars overlap (not stacked) so each
+  // one shows its full count: the 30-day bar includes the 7-day users.
   const data = useMemo(
     () =>
       [...rows]
         .filter((r) => r.totalUsers > 0)
-        .sort((a, b) => b.totalUsers - a.totalUsers)
-        .slice(0, 14)
+        .sort((a, b) => b.active30 - a.active30 || b.totalUsers - a.totalUsers)
         .map((r) => ({
           name: shortLabel(r.hospital),
           full: r.hospital,
-          veryActive: r.active7,
-          active: Math.max(0, r.active30 - r.active7),
-          inactive: Math.max(0, r.totalUsers - r.active30),
+          total: r.totalUsers,
+          active30: r.active30,
+          active7: r.active7,
         })),
     [rows],
   );
 
+  const chartHeight = Math.max(240, data.length * ACTIVITY_ROW_PX + 60);
+
   return (
     <div className="space-y-2" dir="ltr">
-      <div className="h-80 w-full">
+      <div className="w-full" style={{ height: chartHeight }}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 8, right: 16, bottom: 56, left: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-muted-foreground/20" />
-            <XAxis
-              dataKey="name"
-              tick={{ fontSize: 10 }}
+          <BarChart
+            data={data}
+            layout="vertical"
+            barCategoryGap={6}
+            margin={{ top: 8, right: 16, bottom: 8, left: 8 }}
+          >
+            <CartesianGrid
+              horizontal={false}
+              strokeDasharray="3 3"
               stroke="currentColor"
-              className="text-muted-foreground"
-              interval={0}
-              angle={-35}
-              textAnchor="end"
-              height={60}
+              className="text-muted-foreground/20"
             />
-            <YAxis
+            <XAxis
+              type="number"
               allowDecimals={false}
               tick={{ fontSize: 11 }}
               stroke="currentColor"
               className="text-muted-foreground"
-              width={36}
+            />
+            <YAxis
+              type="category"
+              dataKey="name"
+              interval={0}
+              tick={{ fontSize: 11 }}
+              stroke="currentColor"
+              className="text-muted-foreground"
+              width={130}
             />
             <Tooltip content={<ActivityTooltip />} cursor={{ fill: "rgba(100,116,139,0.08)" }} />
-            <Legend wrapperStyle={{ fontSize: 11 }} />
-            <Bar dataKey="veryActive" stackId="a" name="פעיל ב‑7 ימים" fill="hsl(142 70% 45%)" />
-            <Bar dataKey="active" stackId="a" name="פעיל ב‑30 ימים" fill="hsl(48 95% 55%)" />
-            <Bar dataKey="inactive" stackId="a" name="לא פעיל" fill="hsl(215 16% 65%)" />
+            {/* One Bar sized by total; the shape draws the 30-day and 7-day
+                bars inside it so all three always share the same row. */}
+            <Bar dataKey="total" isAnimationActive={false} shape={<ActivityShape />} />
           </BarChart>
         </ResponsiveContainer>
       </div>
+      <div
+        className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-muted-foreground"
+        dir="rtl"
+      >
+        {ACTIVITY_LEGEND.map((l) => (
+          <span key={l.label} className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: l.color }} />
+            {l.label}
+          </span>
+        ))}
+      </div>
     </div>
+  );
+}
+
+const ACTIVITY_COLORS = {
+  total: "hsl(215 16% 78%)",
+  active30: "hsl(48 95% 55%)",
+  active7: "hsl(142 70% 45%)",
+};
+
+const ACTIVITY_LEGEND = [
+  { label: "סה״כ משתמשים", color: ACTIVITY_COLORS.total },
+  { label: "פעיל ב‑30 ימים (כולל 7)", color: ACTIVITY_COLORS.active30 },
+  { label: "פעיל ב‑7 ימים", color: ACTIVITY_COLORS.active7 },
+];
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function ActivityShape(props: any) {
+  const { x, y, width, height, payload } = props;
+  if (!payload || !payload.total || width <= 0 || height <= 0) return null;
+  const perUser = width / payload.total;
+  const w30 = payload.active30 * perUser;
+  const w7 = payload.active7 * perUser;
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height={height} fill={ACTIVITY_COLORS.total} />
+      {w30 > 0 && <rect x={x} y={y} width={w30} height={height} fill={ACTIVITY_COLORS.active30} />}
+      {w7 > 0 && <rect x={x} y={y} width={w7} height={height} fill={ACTIVITY_COLORS.active7} />}
+    </g>
   );
 }
 
@@ -460,9 +511,10 @@ function ActivityTooltip({ active, payload }: any) {
   return (
     <div className="rounded border bg-card p-2 text-xs shadow" dir="rtl">
       <div className="font-semibold">{d.full}</div>
-      <div className="text-emerald-600 dark:text-emerald-400">פעיל ב‑7 ימים: {d.veryActive}</div>
-      <div className="text-amber-600 dark:text-amber-400">פעיל ב‑30 ימים: {d.active}</div>
-      <div className="text-muted-foreground">לא פעיל: {d.inactive}</div>
+      <div className="text-muted-foreground">סה״כ משתמשים: {d.total}</div>
+      <div className="text-amber-600 dark:text-amber-400">פעיל ב‑30 ימים: {d.active30}</div>
+      <div className="text-emerald-600 dark:text-emerald-400">פעיל ב‑7 ימים: {d.active7}</div>
+      <div className="text-muted-foreground">לא פעיל (30 ימים): {d.total - d.active30}</div>
     </div>
   );
 }

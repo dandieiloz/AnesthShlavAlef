@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { BackLink } from "@/components/BackLink";
 import { requireCompletedProfile } from "@/lib/auth";
 import { createQuizAction } from "@/app/(user)/actions";
-import { Card, CardContent } from "@/components/ui/card";
+import { TriangleAlert } from "lucide-react";
 import { QuizConfigSection } from "./QuizConfigSection";
 import { getLocale, getContentLocale } from "@/lib/locale";
 import { getMyQuestionCounts } from "@/lib/my-questions";
@@ -55,7 +55,7 @@ export default async function NewQuizPage({
     },
   });
 
-  // Count questions per chapter using chapterIds[] — same membership +
+  // Count questions per chapter by primary chapterId — same membership +
   // plan-gate rules the quiz pool uses in createQuizAction. Compute both
   // "remaining" (un-attempted) and "total" so the client can switch counts
   // based on the "include questions I've already seen" toggle.
@@ -70,7 +70,7 @@ export default async function NewQuizPage({
     where: {
       AND: [planGate, hasUsableAnswerWhere],
     },
-    select: { id: true, chapterIds: true, source: true },
+    select: { id: true, chapterId: true, source: true },
   });
   const remainingByChapterId = new Map<number, number>();
   const totalByChapterId = new Map<number, number>();
@@ -82,7 +82,8 @@ export default async function NewQuizPage({
   for (const q of allQuestions) {
     const seen = attemptedIds.has(q.id);
     const isOfficial = q.source?.startsWith(OFFICIAL_EXAM_SOURCE) ?? false;
-    for (const cid of q.chapterIds) {
+    {
+      const cid = q.chapterId;
       totalByChapterId.set(cid, (totalByChapterId.get(cid) ?? 0) + 1);
       if (!seen) {
         remainingByChapterId.set(cid, (remainingByChapterId.get(cid) ?? 0) + 1);
@@ -161,38 +162,27 @@ export default async function NewQuizPage({
 
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div className="flex items-center gap-3">
-        <BackLink fallbackHref="/study" label={getDictionary(locale).common.back} dir={locale === "he" ? "rtl" : "ltr"} />
-      </div>
-
-      <div>
-        <h1 className="font-display text-2xl font-bold">{t.title}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{t.subtitle}</p>
+    <div className="mx-auto w-full max-w-6xl space-y-5 sm:space-y-6">
+      <div className="space-y-3">
+        <BackLink fallbackHref="/study" label={dict.common.back} dir={locale === "he" ? "rtl" : "ltr"} />
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">{t.title}</h1>
+          <p className="mt-1 text-sm text-muted-foreground sm:text-base">{t.subtitle}</p>
+        </div>
       </div>
 
       {empty === "1" && (
         <div
           role="alert"
-          className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+          className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/60 dark:text-amber-100"
         >
-          {initialMode === "review"
-            ? t.reviewEmpty
-            : initialMode === "exam"
-            ? locale === "he"
-              ? "כבר ענית על כל השאלות במבחן שבחרת. נסה לבחור מבחן אחר."
-              : "You've already answered every question in that exam. Try a different one."
-            : locale === "he"
-            ? "כבר ענית על כל השאלות בפרקים שבחרת. נסה לבחור פרקים אחרים."
-            : "You've already answered every question in the chapters you picked. Try selecting different chapters."}
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          {initialMode === "review" ? t.reviewEmpty : initialMode === "exam" ? t.emptyExam : t.emptyChapters}
         </div>
       )}
 
-      <Card>
-        <CardContent className="pt-6">
-          <form action={createQuizAction} className="space-y-6">
-            {/* Chapter picker, question limit, and auto-named quiz name */}
-            <QuizConfigSection
+      <form action={createQuizAction}>
+        <QuizConfigSection
               chapters={rows}
               preselected={preselected}
               locale={locale}
@@ -205,9 +195,7 @@ export default async function NewQuizPage({
               initialReviewSource={initialReviewSource}
               dateLabel={shortDateLabel()}
             />
-          </form>
-        </CardContent>
-      </Card>
+      </form>
     </div>
   );
 }

@@ -30,7 +30,7 @@ export async function getQuizProgress(user: PlanGatedUser, quiz: Quiz): Promise<
           where: { id: { in: quiz.questionIds }, AND: [planGate, hasUsableAnswerWhere] },
         })
       : db.question.count({
-          where: { chapterIds: { hasSome: quiz.chapterIds }, AND: [planGate, hasUsableAnswerWhere] },
+          where: { chapterId: { in: quiz.chapterIds }, AND: [planGate, hasUsableAnswerWhere] },
         }),
     db.attempt.findMany({
       where: { quizId: quiz.id },
@@ -66,18 +66,17 @@ export async function getQuizProgressMany(
   const planGate = await questionAccessWhere(user);
 
   // Fetch every question the user could actually be served across all of these
-  // quizzes' chapters (same plan/publish gate the quiz page uses). We keep the
-  // per-question chapterIds so each quiz's total is a DISTINCT count — a
-  // question that lists several of the quiz's chapters must only count once.
+  // quizzes' chapters (same plan/publish gate the quiz page uses). Chapter
+  // quizzes match on each question's primary chapter only.
   const allFixedIds = [...new Set(quizzes.flatMap((q) => q.questionIds))];
   // The three lookups are independent, so they share one round trip.
   const [eligibleQuestions, servableFixedRows, attempts] = await Promise.all([
     allChapterIds.length > 0
       ? db.question.findMany({
-          where: { chapterIds: { hasSome: allChapterIds }, AND: [planGate, hasUsableAnswerWhere] },
-          select: { id: true, chapterIds: true },
+          where: { chapterId: { in: allChapterIds }, AND: [planGate, hasUsableAnswerWhere] },
+          select: { id: true, chapterId: true },
         })
-      : Promise.resolve([] as { id: number; chapterIds: number[] }[]),
+      : Promise.resolve([] as { id: number; chapterId: number }[]),
     allFixedIds.length > 0
       ? db.question.findMany({
           where: { id: { in: allFixedIds }, AND: [planGate, hasUsableAnswerWhere] },
@@ -110,11 +109,9 @@ export async function getQuizProgressMany(
     if (quiz.questionIds.length > 0) {
       total = quiz.questionIds.filter((id) => servableFixedIds.has(id)).length;
     } else {
-      // Distinct count: how many eligible questions intersect this quiz's chapters.
+      // How many eligible questions have their primary chapter in this quiz.
       const quizChapterSet = new Set(quiz.chapterIds);
-      total = eligibleQuestions.filter((q) =>
-        q.chapterIds.some((cid) => quizChapterSet.has(cid)),
-      ).length;
+      total = eligibleQuestions.filter((q) => quizChapterSet.has(q.chapterId)).length;
     }
     const quizAttempts = attemptsByQuiz.get(quiz.id) ?? [];
     const answered = quizAttempts.length;

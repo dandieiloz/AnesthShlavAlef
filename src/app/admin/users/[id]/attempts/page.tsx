@@ -233,7 +233,7 @@ export default async function AdminUserAttemptsPage({
       {groups.length === 0 ? null : sort === "chapter" ? (
         <div className="space-y-4">
           {groups.map((group) => (
-            <section key={group.chapterNumber} className="rounded border bg-card">
+            <section key={group.chapterNumber} className="overflow-x-auto rounded border bg-card">
               <header className="flex items-center justify-between border-b px-4 py-2">
                 <h2 className="font-medium">
                   פרק {group.chapterNumber}: {group.chapterTitle}
@@ -297,7 +297,7 @@ export default async function AdminUserAttemptsPage({
           ))}
         </div>
       ) : (
-        <section className="rounded border bg-card">
+        <section className="overflow-x-auto rounded border bg-card">
           <table className="w-full text-sm border-collapse">
             <thead>
               <tr className="border-b bg-muted/40">

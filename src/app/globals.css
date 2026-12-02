@@ -362,3 +362,9 @@
     transition: box-shadow 200ms ease, background-color 200ms ease;
   }
 }
+
+/* Pages that opt in (all /admin tabs, via src/app/admin/layout.tsx) use the full
+   viewport width instead of the root <main>'s max-w-6xl cap. */
+main:has(.full-bleed-page) {
+  max-width: none;
+}

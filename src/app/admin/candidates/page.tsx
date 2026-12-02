@@ -76,7 +76,7 @@ export default async function CandidatesPage() {
   }));
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6">
+    <div className="py-6">
       <AdminNav />
 
       <div className="mt-6 mb-4 flex items-center justify-between">

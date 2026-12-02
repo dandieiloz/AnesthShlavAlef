@@ -354,7 +354,7 @@ export default async function QuizReviewPage({
 
                 <CardContent className="px-5 pb-5 space-y-4">
                   {/* Question stem */}
-                  <p className="font-display text-base leading-relaxed">{qT.stem}</p>
+                  <p className="font-display text-base leading-relaxed whitespace-pre-line">{qT.stem}</p>
                   <QuestionImage url={q.imageUrl} alt={q.imageAlt} />
                   <QuestionVideo url={q.videoUrl} />
 

@@ -72,7 +72,7 @@ export default async function ReportsPage({ searchParams }: { searchParams?: Pro
                   <span>· נסגר על ידי {r.resolver.name ?? r.resolver.email}</span>
                 )}
               </div>
-              <p className="mt-2"><strong>שאלה:</strong> {r.question.stem}</p>
+              <p className="mt-2 whitespace-pre-line"><strong>שאלה:</strong> {r.question.stem}</p>
               <p className="mt-1 text-sm"><strong>Gemini אמר:</strong> {r.question.geminiAnswer?.correctAnswer}</p>
               <p className="mt-2 rounded bg-yellow-50 dark:bg-yellow-950/40 dark:text-yellow-200 p-2 text-sm whitespace-pre-wrap"><strong>הסבר המשתמש:</strong> {r.explanation}</p>
 

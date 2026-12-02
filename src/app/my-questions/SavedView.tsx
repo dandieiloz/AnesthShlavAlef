@@ -238,7 +238,7 @@ export async function SavedView({
                             <span className="text-xs text-muted-foreground shrink-0">· {q.source}</span>
                           )}
                         </div>
-                        <p className="text-sm font-medium leading-relaxed" data-search-highlight>
+                        <p className="text-sm font-medium leading-relaxed whitespace-pre-line" data-search-highlight>
                           {qT.stem}
                         </p>
                       </div>

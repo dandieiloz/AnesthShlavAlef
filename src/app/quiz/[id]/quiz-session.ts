@@ -109,7 +109,7 @@ export async function loadQuizBatch(args: {
   } else {
     const poolRows = await db.question.findMany({
       where: {
-        chapterIds: { hasSome: args.quiz.chapterIds },
+        chapterId: { in: args.quiz.chapterIds },
         AND: [planGate, hasUsableAnswerWhere],
       },
       select: { id: true },
@@ -299,7 +299,7 @@ export async function loadQuizSession(args: {
           where: { id: { in: quiz.questionIds }, AND: [planGate, hasUsableAnswerWhere] },
         })
       : db.question.count({
-          where: { chapterIds: { hasSome: quiz.chapterIds }, AND: [planGate, hasUsableAnswerWhere] },
+          where: { chapterId: { in: quiz.chapterIds }, AND: [planGate, hasUsableAnswerWhere] },
         }),
   ]);
 

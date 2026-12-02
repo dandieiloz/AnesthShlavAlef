@@ -153,7 +153,7 @@ async function pickDueMistakes(
 ): Promise<number[]> {
   if (opts.max <= 0) return [];
   const latest = await getLatestAttemptByQuestion(me, {
-    chapterIds: { hasSome: opts.chapterIds },
+    chapterId: { in: opts.chapterIds },
     AND: [
       hasUsableAnswerWhere,
       ...(opts.excludeOfficial ? [{ NOT: { source: { startsWith: OFFICIAL_EXAM_SOURCE } } }] : []),
@@ -264,9 +264,11 @@ export async function createQuizAction(formData: FormData) {
           distinct: ["questionId"],
         })
       ).map((a) => a.questionId);
+  // Chapter quizzes draw only from each question's primary (main) chapter,
+  // not from secondary chapters listed in chapterIds[].
   const pool = await db.question.findMany({
     where: {
-      chapterIds: { hasSome: data.chapterIds },
+      chapterId: { in: data.chapterIds },
       id: { notIn: attemptedIds },
       AND: [
         planGate,
@@ -834,7 +836,7 @@ export async function loadFullQuizProgressAction(quizId: number): Promise<{
   const allQs = await db.question.findMany({
     where: useFixedSet
       ? { id: { in: quiz.questionIds }, AND: [planGate, hasUsableAnswerWhere] }
-      : { chapterIds: { hasSome: quiz.chapterIds }, AND: [planGate, hasUsableAnswerWhere] },
+      : { chapterId: { in: quiz.chapterIds }, AND: [planGate, hasUsableAnswerWhere] },
     select: { id: true, stem: true, chapter: { select: { number: true } } },
     orderBy: { id: "asc" },
   });

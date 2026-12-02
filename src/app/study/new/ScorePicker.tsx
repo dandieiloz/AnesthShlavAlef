@@ -1,21 +1,21 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Play, Wand2, History } from "lucide-react";
+import { CheckCheck, Eraser, History, Minus, Play, Plus, Wand2, X } from "lucide-react";
 import { getDictionary } from "@/lib/i18n";
 import type { Locale } from "@/lib/locale";
 import type { ConfidenceLevel } from "@/lib/scores/types";
 import { SCORE_SYSTEMS, scoresByCategory } from "@/lib/scores/registry";
-
-type BadgeVariant = "success" | "warning" | "destructive" | "outline";
+import { cn } from "@/lib/utils";
+import { CheckDot, MobileActionBar, Section } from "./parts";
 
 /** localStorage key holding the user's last picker selection (scores + count). */
 const LAST_CONFIG_KEY = "score-drill:last-config";
 /** Prefix the drill runner uses for its per-exam sessionStorage snapshots. */
 const DRILL_PREFIX = "score-drill:";
+const COUNT_PRESETS = [5, 10, 20] as const;
+const MAX_COUNT = 50;
 
 type ResumableDrill = { ids: string[]; count: number; step: number };
 
@@ -65,19 +65,23 @@ function findResumableDrill(validIds: Set<string>): ResumableDrill | null {
   return best?.drill ?? null;
 }
 
-function confidenceBadge(
-  level: ConfidenceLevel | undefined,
-  t: ReturnType<typeof getDictionary>["scores"],
-): { variant: BadgeVariant; label: string } {
+const CONFIDENCE_STYLE: Record<ConfidenceLevel | "UNRATED", string> = {
+  CONFIDENT: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+  OK: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  WEAK: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+  UNRATED: "bg-muted text-muted-foreground",
+};
+
+function confidenceLabel(level: ConfidenceLevel | undefined, t: ReturnType<typeof getDictionary>["scores"]) {
   switch (level) {
     case "CONFIDENT":
-      return { variant: "success", label: t.confident };
+      return t.confident;
     case "OK":
-      return { variant: "warning", label: t.ok };
+      return t.ok;
     case "WEAK":
-      return { variant: "destructive", label: t.weak };
+      return t.weak;
     default:
-      return { variant: "outline", label: t.unrated };
+      return t.unrated;
   }
 }
 
@@ -88,7 +92,9 @@ export function ScorePicker({
   locale: Locale;
   confidence: Record<string, ConfidenceLevel>;
 }) {
-  const t = getDictionary(locale).scores;
+  const dict = getDictionary(locale);
+  const t = dict.scores;
+  const tn = dict.studyNew;
   const router = useRouter();
   const groups = useMemo(() => scoresByCategory(), []);
   const allIds = useMemo(() => SCORE_SYSTEMS.map((s) => s.id), []);
@@ -97,10 +103,9 @@ export function ScorePicker({
   const [count, setCount] = useState(10);
   const [hydrated, setHydrated] = useState(false);
   const [resume, setResume] = useState<ResumableDrill | null>(null);
+  const [starting, setStarting] = useState(false);
 
-  // Restore the last selection the user made and detect an unfinished drill so
-  // they can continue where they left off. Client-only (storage is unavailable
-  // during SSR).
+  // Restore the last selection and detect an unfinished drill. Client-only.
   useEffect(() => {
     try {
       const raw = localStorage.getItem(LAST_CONFIG_KEY);
@@ -112,7 +117,7 @@ export function ScorePicker({
           : [];
         if (ids.length > 0) setSelected(new Set(ids));
         const c = Number(saved.count);
-        if (Number.isFinite(c)) setCount(Math.min(50, Math.max(1, Math.round(c))));
+        if (Number.isFinite(c)) setCount(Math.min(MAX_COUNT, Math.max(1, Math.round(c))));
       }
     } catch {
       // Ignore corrupt/unavailable storage — keep defaults.
@@ -142,147 +147,270 @@ export function ScorePicker({
     });
   }
 
-  function selectAll() {
-    setSelected(new Set(allIds));
-  }
-
-  function clearAll() {
-    setSelected(new Set());
+  function toggleGroup(ids: string[]) {
+    setSelected((prev) => {
+      const allOn = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      ids.forEach((id) => (allOn ? next.delete(id) : next.add(id)));
+      return next;
+    });
   }
 
   function selectWeak() {
-    setSelected(
-      new Set(allIds.filter((id) => confidence[id] === "WEAK" || confidence[id] === undefined)),
-    );
+    setSelected(new Set(allIds.filter((id) => confidence[id] === "WEAK" || confidence[id] === undefined)));
+  }
+
+  function go(ids: string[], n: number) {
+    setStarting(true);
+    const params = new URLSearchParams({ scores: ids.join(","), count: String(n) });
+    router.push(`/study/scores?${params.toString()}`);
   }
 
   function start() {
     if (selected.size === 0) return;
-    const ids = allIds.filter((id) => selected.has(id));
-    const params = new URLSearchParams({ scores: ids.join(","), count: String(count) });
-    router.push(`/study/scores?${params.toString()}`);
+    go(
+      allIds.filter((id) => selected.has(id)),
+      count,
+    );
   }
 
-  function continueDrill() {
-    if (!resume) return;
-    const params = new URLSearchParams({
-      scores: resume.ids.join(","),
-      count: String(resume.count),
-    });
-    router.push(`/study/scores?${params.toString()}`);
-  }
+  const canStart = selected.size > 0 && !starting;
 
-  const dir = locale === "he" ? "rtl" : "ltr";
+  const startButton = (className: string, label: string) => (
+    <Button type="button" size="lg" className={className} onClick={start} disabled={!canStart}>
+      <Play className="h-4 w-4 fill-current" />
+      {label}
+    </Button>
+  );
 
   return (
-    <div className="space-y-4" dir={dir}>
-      {resume && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/5 px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">{t.resumeTitle}</p>
-            <p className="text-xs text-muted-foreground">
-              {t.resumeProgress(resume.step + 1, resume.count)}
-            </p>
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_22rem] xl:gap-6">
+      <div className="min-w-0 animate-fade-in space-y-5">
+        {resume && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/5 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                <History className="h-[18px] w-[18px]" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">{t.resumeTitle}</p>
+                <p className="text-xs text-muted-foreground">{t.resumeProgress(resume.step + 1, resume.count)}</p>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" onClick={() => go(resume.ids, resume.count)}>
+                {t.resumeDrill}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setResume(null)} aria-label={t.dismissResume}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={continueDrill} className="gap-1.5">
-              <History className="h-3.5 w-3.5" />
-              {t.resumeDrill}
+        )}
+
+        <Section
+          step={1}
+          title={t.chooseScores}
+          hint={t.practiceWeakHint}
+          action={
+            <span
+              className={cn(
+                "rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums",
+                selected.size > 0 ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+              )}
+            >
+              {t.selectedCount(selected.size)}
+            </span>
+          }
+        >
+          <div className="mb-4 flex flex-wrap items-center gap-1.5">
+            <Button type="button" variant="outline" size="sm" onClick={selectWeak} className="gap-1.5">
+              <Wand2 className="h-3.5 w-3.5" />
+              {t.practiceWeak}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(new Set(allIds))} className="gap-1.5">
+              <CheckCheck className="h-3.5 w-3.5" />
+              {t.selectAll}
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setResume(null)}
+              onClick={() => setSelected(new Set())}
+              disabled={selected.size === 0}
+              className="gap-1.5"
             >
-              {t.dismissResume}
+              <Eraser className="h-3.5 w-3.5" />
+              {t.clearAll}
             </Button>
           </div>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label>{t.chooseScores}</Label>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={selectWeak} className="gap-1.5">
-            <Wand2 className="h-3.5 w-3.5" />
-            {t.practiceWeak}
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={selectAll}>
-            {t.selectAll}
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={clearAll}>
-            {t.clearAll}
-          </Button>
-        </div>
-      </div>
-      <p className="text-xs text-muted-foreground">{t.practiceWeakHint}</p>
 
-      <div className="space-y-4">
-        {groups.map((group) => (
-          <div key={group.category.id} className="space-y-1.5">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {group.category.label[locale]}
-            </h4>
-            <div className="space-y-1">
-              {group.scores.map((score) => {
-                const badge = confidenceBadge(confidence[score.id], t);
-                const checked = selected.has(score.id);
-                return (
-                  <label
-                    key={score.id}
-                    className="flex cursor-pointer items-start gap-2.5 rounded-md border border-transparent px-2 py-1.5 hover:border-input hover:bg-muted/40"
+          <div className="space-y-5">
+            {groups.map((group) => {
+              const ids = group.scores.map((s) => s.id);
+              const onCount = ids.filter((id) => selected.has(id)).length;
+              return (
+                <div key={group.category.id} className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(ids)}
+                    className="flex w-full items-center justify-between gap-2 text-start"
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggle(score.id)}
-                      className="mt-0.5 h-3.5 w-3.5 rounded border-input accent-primary"
-                    />
-                    <span className="flex-1 min-w-0">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">{score.abbrev}</span>
-                        <Badge variant={badge.variant} className="text-[10px]">
-                          {badge.label}
-                        </Badge>
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {score.name[locale]}
-                      </span>
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {group.category.label[locale]}
+                    </h3>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {onCount}/{ids.length}
                     </span>
-                  </label>
-                );
-              })}
+                  </button>
+                  <ul role="list" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {group.scores.map((score) => {
+                      const level = confidence[score.id];
+                      const checked = selected.has(score.id);
+                      return (
+                        <li key={score.id}>
+                          <label
+                            className={cn(
+                              "flex h-full cursor-pointer items-center gap-3 rounded-lg border p-3 transition-all active:scale-[0.99] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+                              checked
+                                ? "border-primary bg-primary/[0.07] shadow-sm"
+                                : "bg-background hover:border-primary/40 hover:bg-muted/40",
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggle(score.id)}
+                              className="sr-only"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold">{score.abbrev}</span>
+                                <span
+                                  className={cn(
+                                    "rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                                    CONFIDENCE_STYLE[level ?? "UNRATED"],
+                                  )}
+                                >
+                                  {confidenceLabel(level, t)}
+                                </span>
+                              </span>
+                              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                {score.name[locale]}
+                              </span>
+                            </span>
+                            <CheckDot checked={checked} />
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </Section>
+
+        <Section step={2} title={t.scoreCount}>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+            <div role="radiogroup" aria-label={t.scoreCount} className="flex flex-1 gap-1 rounded-lg border bg-muted/50 p-1">
+              {COUNT_PRESETS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={count === n}
+                  onClick={() => setCount(n)}
+                  className={cn(
+                    "flex h-10 flex-1 items-center justify-center rounded-md text-sm font-semibold tabular-nums transition-all",
+                    count === n ? "bg-primary text-primary-foreground shadow-sm" : "text-foreground/80 hover:bg-background",
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <div
+              className={cn(
+                "flex h-12 items-center justify-between gap-1 rounded-lg border p-1 sm:w-40",
+                !(COUNT_PRESETS as readonly number[]).includes(count) ? "border-primary ring-1 ring-primary" : "bg-background",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => setCount((c) => Math.max(1, c - 1))}
+                disabled={count <= 1}
+                aria-label="-1"
+                className="flex h-full w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <input
+                id="score-count"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={MAX_COUNT}
+                value={count}
+                aria-label={t.scoreCount}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n) && n > 0) setCount(Math.min(MAX_COUNT, Math.round(n)));
+                }}
+                dir="ltr"
+                className="h-full w-full min-w-0 bg-transparent text-center text-sm font-semibold tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+              <button
+                type="button"
+                onClick={() => setCount((c) => Math.min(MAX_COUNT, c + 1))}
+                disabled={count >= MAX_COUNT}
+                aria-label="+1"
+                className="flex h-full w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
             </div>
           </div>
-        ))}
+        </Section>
       </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="score-count">{t.scoreCount}</Label>
-        <input
-          id="score-count"
-          type="number"
-          min={1}
-          max={50}
-          value={count}
-          onChange={(e) => {
-            const n = Number(e.target.value);
-            if (Number.isFinite(n)) setCount(Math.min(50, Math.max(1, Math.round(n))));
-          }}
-          className="w-24 rounded-md border border-input bg-card px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-      </div>
+      {/* Summary */}
+      <aside className="lg:sticky lg:top-20">
+        <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+          <div className="border-b bg-gradient-to-br from-primary/15 via-primary/5 to-transparent p-4 sm:p-5">
+            <p className="text-xs font-semibold uppercase tracking-wide text-primary">{tn.summaryTitle}</p>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span key={count} className="animate-fade-in font-display text-4xl font-bold tabular-nums leading-none">
+                {count}
+              </span>
+              <span className="text-sm text-muted-foreground">{tn.summaryQuestions}</span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{t.subtitle}</p>
+          </div>
+          <div className="space-y-3 p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span className="text-muted-foreground">{tn.summarySource}</span>
+              <span className="font-medium">{t.selectedCount(selected.size)}</span>
+            </div>
+            {startButton("h-12 w-full gap-2 text-base", selected.size === 0 ? t.noScoresSelected : t.startDrill)}
+          </div>
+        </div>
+      </aside>
 
-      <Button
-        type="button"
-        className="w-full gap-2"
-        size="lg"
-        onClick={start}
-        disabled={selected.size === 0}
+      <MobileActionBar
+        summary={
+          <>
+            <p className="font-semibold">
+              <span className="tabular-nums">{count}</span> {tn.summaryQuestions}
+            </p>
+            <p className="truncate text-xs text-muted-foreground">
+              {selected.size === 0 ? t.noScoresSelected : t.selectedCount(selected.size)}
+            </p>
+          </>
+        }
       >
-        <Play className="h-4 w-4" />
-        {selected.size === 0 ? t.noScoresSelected : t.startDrill}
-      </Button>
+        {startButton("h-11 shrink-0 gap-2 px-5", t.startDrill)}
+      </MobileActionBar>
     </div>
   );
 }

@@ -1,202 +1,286 @@
 "use client";
-import { useState, useMemo, useEffect } from "react";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { usefulnessTone, TONE_ROW_CLASS, TONE_DOT_CLASS, toneLabel } from "@/lib/usefulness";
+import { useMemo, useState } from "react";
+import { Search, X, CheckCheck, Eraser } from "lucide-react";
+import { usefulnessTone, TONE_DOT_CLASS, toneLabel } from "@/lib/usefulness";
 import type { UsefulnessTone } from "@/lib/usefulness";
-import { Search, CheckSquare, Square } from "lucide-react";
 import { getDictionary } from "@/lib/i18n";
 import type { Locale } from "@/lib/locale";
+import { cn } from "@/lib/utils";
+import { CheckDot } from "./parts";
 
-interface ChapterRow {
+export interface PickerChapter {
   id: number;
   number: number;
   title: string;
   learningUsefulnessIndex: number | null;
+  /** Questions available under the current pool options. */
   questionCount: number;
 }
 
-const ALL_TONES: UsefulnessTone[] = ["very-high", "high", "medium", "low", "unrated"];
+const QUICK_TONES: UsefulnessTone[] = ["very-high", "high", "medium", "low"];
+const TONE_RANK: Record<UsefulnessTone, number> = { "very-high": 0, high: 1, medium: 2, low: 3, unrated: 4 };
 
-const TONE_CHIP_CLASS: Record<UsefulnessTone, string> = {
-  "very-high": "border-rose-400 bg-rose-100 text-rose-900 dark:bg-rose-900 dark:text-rose-100",
-  high:        "border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-100",
-  medium:      "border-emerald-400 bg-emerald-100 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-100",
-  low:         "border-sky-400 bg-sky-100 text-sky-900 dark:bg-sky-900 dark:text-sky-100",
-  unrated:     "border-border bg-muted text-muted-foreground",
-};
+type SortKey = "number" | "importance" | "questions";
 
 export function ChapterPicker({
   chapters,
-  preselected = [],
-  onSelectedChaptersChange,
+  selected,
+  onChange,
   locale,
 }: {
-  chapters: ChapterRow[];
-  preselected?: number[];
-  onSelectedChaptersChange?: (chapters: ChapterRow[]) => void;
+  chapters: PickerChapter[];
+  selected: Set<number>;
+  onChange: (next: Set<number>) => void;
   locale: Locale;
 }) {
   const t = getDictionary(locale).studyNew;
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Set<number>>(new Set(preselected));
-
-  useEffect(() => {
-    if (!onSelectedChaptersChange) return;
-    onSelectedChaptersChange(chapters.filter((c) => selected.has(c.id)));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  const [sort, setSort] = useState<SortKey>("number");
+  const [onlySelected, setOnlySelected] = useState(false);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return chapters.filter((c) => {
-      if (q) {
-        const num = String(c.number);
-        if (!num.includes(q) && !c.title.toLowerCase().includes(q)) return false;
-      }
-      return true;
+    const rows = chapters.filter((c) => {
+      if (onlySelected && !selected.has(c.id)) return false;
+      if (!q) return true;
+      return String(c.number).includes(q) || c.title.toLowerCase().includes(q);
     });
-  }, [chapters, query]);
+    const sorted = [...rows];
+    if (sort === "importance") {
+      sorted.sort(
+        (a, b) =>
+          TONE_RANK[usefulnessTone(a.learningUsefulnessIndex)] - TONE_RANK[usefulnessTone(b.learningUsefulnessIndex)] ||
+          (a.learningUsefulnessIndex ?? 999) - (b.learningUsefulnessIndex ?? 999) ||
+          a.number - b.number,
+      );
+    } else if (sort === "questions") {
+      sorted.sort((a, b) => b.questionCount - a.questionCount || a.number - b.number);
+    }
+    return sorted;
+  }, [chapters, query, sort, onlySelected, selected]);
 
-  function selectTone(tone: UsefulnessTone) {
-    const toneChapters = chapters.filter(
-      (c) => c.questionCount > 0 && usefulnessTone(c.learningUsefulnessIndex) === tone,
-    );
-    if (toneChapters.length === 0) return;
-    setSelected((prev) => {
-      // If every chapter of this tone is already selected, the click deselects
-      // them all; otherwise it selects them all.
-      const allSelected = toneChapters.every((c) => prev.has(c.id));
-      const next = new Set(prev);
-      toneChapters.forEach((c) => {
-        if (allSelected) next.delete(c.id);
-        else next.add(c.id);
-      });
-      return next;
-    });
-  }
-
-  function selectAllVisible() {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      visible.forEach((c) => {
-        if (c.questionCount > 0) next.add(c.id);
-      });
-      return next;
-    });
-  }
-
-  function clearVisible() {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      visible.forEach((c) => next.delete(c.id));
-      return next;
-    });
-  }
+  const toneStats = useMemo(() => {
+    const m = new Map<UsefulnessTone, { ids: number[] }>();
+    for (const c of chapters) {
+      if (c.questionCount === 0) continue;
+      const tone = usefulnessTone(c.learningUsefulnessIndex);
+      const entry = m.get(tone) ?? { ids: [] };
+      entry.ids.push(c.id);
+      m.set(tone, entry);
+    }
+    return m;
+  }, [chapters]);
 
   function toggle(id: number) {
-    const chapter = chapters.find((c) => c.id === id);
-    if (chapter && chapter.questionCount === 0) return;
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onChange(next);
   }
 
-  const selectedCount = selected.size;
+  function toggleTone(tone: UsefulnessTone) {
+    const ids = toneStats.get(tone)?.ids ?? [];
+    if (ids.length === 0) return;
+    const allOn = ids.every((id) => selected.has(id));
+    const next = new Set(selected);
+    ids.forEach((id) => (allOn ? next.delete(id) : next.add(id)));
+    onChange(next);
+  }
+
+  function selectVisible() {
+    const next = new Set(selected);
+    visible.forEach((c) => c.questionCount > 0 && next.add(c.id));
+    onChange(next);
+  }
+
+  function clearAll() {
+    onChange(new Set());
+    setOnlySelected(false);
+  }
+
+  const sortOptions: { key: SortKey; label: string }[] = [
+    { key: "number", label: t.sortNumber },
+    { key: "importance", label: t.sortImportance },
+    { key: "questions", label: t.sortQuestions },
+  ];
 
   return (
     <div className="space-y-3">
-      {/* Search */}
-      <div className="relative">
-        <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-        <Input
-          placeholder={t.searchPlaceholder}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="pe-9"
-          dir={locale === "he" ? "rtl" : "ltr"}
-        />
+      {/* Search + sort */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="search"
+            placeholder={t.searchPlaceholder}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            dir={locale === "he" ? "rtl" : "ltr"}
+            className="h-10 w-full rounded-lg border border-input bg-background ps-9 pe-9 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={t.clear}
+              className="absolute end-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        <div
+          role="radiogroup"
+          aria-label={t.sortLabel}
+          className="inline-flex shrink-0 self-start rounded-lg border bg-muted/50 p-0.5 text-xs sm:self-auto"
+        >
+          {sortOptions.map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              role="radio"
+              aria-checked={sort === o.key}
+              onClick={() => setSort(o.key)}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-medium transition-colors",
+                sort === o.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Usefulness quick-select chips */}
-      <div className="flex flex-wrap gap-1.5">
-        {ALL_TONES.map((tone) => (
-          <button
-            key={tone}
-            type="button"
-            onClick={() => selectTone(tone)}
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-transform hover:scale-105 active:scale-95 ${TONE_CHIP_CLASS[tone]}`}
-          >
-            {toneLabel(tone, locale)}
-          </button>
-        ))}
+      {/* Quick-select by importance */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="me-1 text-xs text-muted-foreground">{t.quickSelect}</span>
+        {QUICK_TONES.map((tone) => {
+          const ids = toneStats.get(tone)?.ids ?? [];
+          const on = ids.length > 0 && ids.every((id) => selected.has(id));
+          return (
+            <button
+              key={tone}
+              type="button"
+              aria-pressed={on}
+              disabled={ids.length === 0}
+              onClick={() => toggleTone(tone)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40",
+                on ? "border-primary bg-primary/10 text-primary" : "bg-background hover:border-primary/40 hover:bg-muted",
+              )}
+            >
+              <span className={cn("h-2 w-2 rounded-full", TONE_DOT_CLASS[tone])} />
+              {toneLabel(tone, locale)}
+              <span className="tabular-nums text-muted-foreground">{ids.length}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Bulk actions + counter */}
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <div className="flex gap-2">
-          <button type="button" onClick={selectAllVisible} className="flex items-center gap-1 hover:text-foreground transition-colors">
-            <CheckSquare className="h-3.5 w-3.5" />
-            {t.selectAll}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={selectVisible}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <CheckCheck className="h-3.5 w-3.5" />
+            {query ? t.selectShown : t.selectAll}
           </button>
-          <span>·</span>
-          <button type="button" onClick={clearVisible} className="flex items-center gap-1 hover:text-foreground transition-colors">
-            <Square className="h-3.5 w-3.5" />
+          <button
+            type="button"
+            onClick={clearAll}
+            disabled={selected.size === 0}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+          >
+            <Eraser className="h-3.5 w-3.5" />
             {t.clear}
           </button>
         </div>
-        <span>
-          {selectedCount > 0 ? (
-            <span className="text-primary font-semibold">{t.selectedSuffix(selectedCount)}</span>
-          ) : (
-            t.noneSelected
+        <button
+          type="button"
+          aria-pressed={onlySelected}
+          disabled={selected.size === 0 && !onlySelected}
+          onClick={() => setOnlySelected((v) => !v)}
+          className={cn(
+            "rounded-full border px-2.5 py-1 font-medium transition-colors disabled:opacity-40",
+            onlySelected ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
           )}
-          {" "}&middot; {t.shownChaptersSuffix(visible.length)}
-        </span>
+        >
+          {t.showSelectedOnly}
+          {selected.size > 0 && <span className="ms-1 tabular-nums">({selected.size})</span>}
+        </button>
       </div>
 
-      {/* Chapter list */}
-      <div className="max-h-96 overflow-y-auto rounded-lg border divide-y divide-border">
+      {/* Chapter tiles */}
+      <div className="-mx-1 max-h-[min(62vh,36rem)] overflow-y-auto overscroll-contain px-1 py-1">
         {visible.length === 0 ? (
-          <p className="p-4 text-center text-sm text-muted-foreground">{t.noChaptersFound}</p>
+          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
+            <Search className="h-5 w-5" />
+            {t.noChaptersFound}
+          </div>
         ) : (
-          visible.map((c) => {
-            const tone = usefulnessTone(c.learningUsefulnessIndex);
-            const isSelected = selected.has(c.id);
-            const disabled = c.questionCount === 0;
-            return (
-              <label
-                key={c.id}
-                className={`flex items-center gap-3 px-3 py-2.5 text-sm transition-colors ${
-                  disabled
-                    ? "cursor-not-allowed opacity-50"
-                    : `cursor-pointer hover:brightness-95 dark:hover:brightness-110 ${TONE_ROW_CLASS[tone]}`
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  name="chapterIds"
-                  value={c.id}
-                  checked={isSelected}
-                  disabled={disabled}
-                  onChange={() => toggle(c.id)}
-                  className="h-4 w-4 rounded border-input accent-primary disabled:cursor-not-allowed"
-                />
-                <span className={`h-2 w-2 shrink-0 rounded-full ${TONE_DOT_CLASS[tone]}`} />
-                <span className="font-mono text-xs text-muted-foreground w-8 shrink-0">{c.number}</span>
-                <span className="flex-1 font-medium">{c.title}</span>
-                <Badge variant={disabled ? "outline" : "secondary"} className="shrink-0 text-xs">{c.questionCount}</Badge>
-              </label>
-            );
-          })
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="list">
+            {visible.map((c) => {
+              const tone = usefulnessTone(c.learningUsefulnessIndex);
+              const isSelected = selected.has(c.id);
+              const disabled = c.questionCount === 0 && !isSelected;
+              return (
+                <li key={c.id}>
+                  <label
+                    title={c.title}
+                    className={cn(
+                      "group relative flex h-full items-center gap-3 overflow-hidden rounded-lg border p-2.5 ps-3.5 transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+                      disabled
+                        ? "cursor-not-allowed opacity-45"
+                        : "cursor-pointer active:scale-[0.99]",
+                      isSelected
+                        ? "border-primary bg-primary/[0.07] shadow-sm"
+                        : !disabled && "bg-background hover:border-primary/40 hover:bg-muted/40",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      disabled={disabled}
+                      onChange={() => toggle(c.id)}
+                      className="sr-only"
+                    />
+                    {/* Importance stripe */}
+                    <span
+                      aria-hidden="true"
+                      className={cn("absolute inset-y-0 start-0 w-1", TONE_DOT_CLASS[tone])}
+                    />
+                    <span
+                      className={cn(
+                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-sm font-bold tabular-nums transition-colors",
+                        isSelected ? "bg-primary text-primary-foreground" : "bg-muted text-foreground/80",
+                      )}
+                    >
+                      {c.number}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="line-clamp-2 text-sm font-medium leading-snug">{c.title}</span>
+                      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className="tabular-nums">{t.questionsSuffix(c.questionCount)}</span>
+                        {tone !== "unrated" && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{toneLabel(tone, locale)}</span>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                    <CheckDot checked={isSelected} />
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
-
-      {/* Hidden inputs for controlled selected state — name="chapterIds" already on checkboxes.
-          Nothing extra needed; the checked state feeds the form directly. */}
     </div>
   );
 }

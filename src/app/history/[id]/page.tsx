@@ -149,7 +149,7 @@ export default async function HistoryQuestionPage({
             </div>
           </div>
 
-          <p dir="auto" className="text-base font-medium leading-relaxed [unicode-bidi:plaintext]">
+          <p dir="auto" className="text-base font-medium leading-relaxed whitespace-pre-line [unicode-bidi:plaintext]">
             {qT.stem}
           </p>
 
