@@ -11,7 +11,9 @@ import { getHospitalActivity24h } from "@/lib/community-stats";
 import { ProgressBarFull } from "@/components/progress/ProgressBarFull";
 import { ActivityHeatmap } from "@/components/charts/ActivityHeatmap";
 import { ExamPlanSection } from "./ExamPlanSection";
-import { ChapterTable, type ChapterStatRow } from "./ChapterTable";
+import { ChapterTable, masteryOf, MASTERY_BADGE_CLASS, SOLID_MIN_ACCURACY, SOLID_MIN_SEEN, type ChapterStatRow, type Mastery } from "./ChapterTable";
+import { questionAccessWhere, hasUsableAnswerWhere } from "@/lib/plan";
+import { Badge } from "@/components/ui/badge";
 import { ScoreConfidenceOverview } from "./ScoreConfidenceOverview";
 import { HospitalPieChart, type HospitalSlice } from "./HospitalPieChart";
 import { CheckCircle2, TrendingUp, BookOpen, Flame } from "lucide-react";
@@ -32,48 +34,81 @@ export default async function ProgressPage({
   const sp = await searchParams;
   const isAdmin = me.role === "ADMIN";
 
-  const [plan, level, heatmap, attempts, hospitalRows] = await Promise.all([
+  const [plan, level, heatmap, attempts, hospitalRows, chapters, poolRows] = await Promise.all([
     getExamPlanData(me),
     getUserProgress(me.id),
     getActivityHeatmap(me.id, 120),
     db.attempt.findMany({
       where: { userId: me.id },
-      select: {
-        isCorrect: true,
-        question: { select: { chapter: { select: { number: true, title: true, learningUsefulnessIndex: true } } } },
-      },
+      // Newest first: the first row per question is its latest answer.
+      orderBy: { createdAt: "desc" },
+      select: { questionId: true, isCorrect: true, question: { select: { chapterId: true } } },
     }),
     isAdmin ? getHospitalActivity24h() : Promise.resolve([]),
+    db.chapter.findMany({ select: { id: true, number: true, title: true, learningUsefulnessIndex: true } }),
+    questionAccessWhere(me).then((gate) =>
+      db.question.groupBy({
+        by: ["chapterId"],
+        where: { AND: [gate, hasUsableAnswerWhere] },
+        _count: { _all: true },
+      }),
+    ),
   ]);
 
-  // Overall accuracy and per-chapter breakdown across every attempt.
+  // Accuracy counts each question once, by its latest answer, so redoing a
+  // question many times doesn't skew a chapter. The all-attempts figure stays
+  // as a secondary hint.
   const totalAttempts = attempts.length;
-  const correctAttempts = attempts.filter((a) => a.isCorrect).length;
-  const accuracy = totalAttempts === 0 ? 0 : Math.round((correctAttempts / totalAttempts) * 100);
-
-  const byChapter = new Map<number, { title: string; total: number; correct: number; usefulness: number | null }>();
+  const allAttemptsAccuracy =
+    totalAttempts === 0 ? 0 : Math.round((attempts.filter((a) => a.isCorrect).length / totalAttempts) * 100);
+  const latest = new Map<number, { isCorrect: boolean; chapterId: number }>();
   for (const a of attempts) {
-    const ch = a.question.chapter;
-    const row = byChapter.get(ch.number) ?? { title: ch.title, total: 0, correct: 0, usefulness: ch.learningUsefulnessIndex };
-    row.total++;
-    if (a.isCorrect) row.correct++;
-    byChapter.set(ch.number, row);
+    if (!latest.has(a.questionId)) latest.set(a.questionId, { isCorrect: a.isCorrect, chapterId: a.question.chapterId });
   }
-  const chapterEntries = [...byChapter.entries()];
+  const latestCorrect = [...latest.values()].filter((a) => a.isCorrect).length;
+  const accuracy = latest.size === 0 ? 0 : Math.round((latestCorrect / latest.size) * 100);
+
+  const seenByChapter = new Map<number, { seen: number; correct: number }>();
+  for (const a of latest.values()) {
+    const row = seenByChapter.get(a.chapterId) ?? { seen: 0, correct: 0 };
+    row.seen++;
+    if (a.isCorrect) row.correct++;
+    seenByChapter.set(a.chapterId, row);
+  }
+  const poolByChapter = new Map(poolRows.map((r) => [r.chapterId, r._count._all]));
+
+  // Mastery across every chapter that has questions; the table lists only
+  // chapters the user has started.
+  const masteryCounts: Record<Mastery, number> = { solid: 0, learning: 0, notStarted: 0 };
+  const started = [];
+  for (const ch of chapters) {
+    const pool = poolByChapter.get(ch.id) ?? 0;
+    const s = seenByChapter.get(ch.id);
+    if (!s) {
+      if (pool > 0) masteryCounts.notStarted++;
+      continue;
+    }
+    const acc = Math.round((s.correct / s.seen) * 100);
+    const mastery = masteryOf(s.seen, acc, pool);
+    masteryCounts[mastery]++;
+    started.push({ ch, pool, ...s, acc, mastery });
+  }
   const translatedTitles = await Promise.all(
-    chapterEntries.map(([num, r]) => getTranslatedFields("Chapter", `n:${num}`, { title: r.title }, locale)),
+    started.map(({ ch }) => getTranslatedFields("Chapter", `n:${ch.number}`, { title: ch.title }, locale)),
   );
-  const chapterRows: ChapterStatRow[] = chapterEntries.map(([num, r], i) => ({
-    chapterNumber: num,
+  const chapterRows: ChapterStatRow[] = started.map((r, i) => ({
+    chapterNumber: r.ch.number,
     title: translatedTitles[i].title,
-    attempts: r.total,
+    seen: r.seen,
+    pool: r.pool,
     correct: r.correct,
-    accuracy: Math.round((r.correct / r.total) * 100),
-    usefulness: r.usefulness,
+    accuracy: r.acc,
+    mastery: r.mastery,
+    usefulness: r.ch.learningUsefulnessIndex,
   }));
 
   const streak = getCurrentStreak(heatmap);
-  const accuracyColor = totalAttempts === 0
+  const accuracyColor = latest.size === 0
     ? "text-muted-foreground"
     : accuracy >= 70 ? "text-success" : accuracy >= 50 ? "text-warning" : "text-destructive";
 
@@ -107,8 +142,8 @@ export default async function ProgressPage({
         />
         <StatCard
           label={t.accuracy}
-          value={totalAttempts === 0 ? "—" : `${accuracy}%`}
-          hint={t.accuracyHint}
+          value={latest.size === 0 ? "—" : `${accuracy}%`}
+          hint={latest.size === 0 ? t.accuracyHint : `${t.accuracyHint} · ${t.accuracyAllAttempts(allAttemptsAccuracy)}`}
           icon={TrendingUp}
           colorClass={accuracyColor}
         />
@@ -149,7 +184,20 @@ export default async function ProgressPage({
 
       {/* Chapters */}
       <section id="chapters" className="scroll-mt-20 space-y-3">
-        <h2 className="font-display text-lg font-semibold">{dict.dashboard.byChapter}</h2>
+        <div className="space-y-2">
+          <h2 className="font-display text-lg font-semibold">{dict.dashboard.byChapter}</h2>
+          {latest.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {(["solid", "learning", "notStarted"] as const).map((m) => (
+                <Badge key={m} className={`gap-1 tabular-nums ${MASTERY_BADGE_CLASS[m]}`}>
+                  {dict.dashboard.mastery[m]}
+                  <span className="font-bold">{masteryCounts[m]}</span>
+                </Badge>
+              ))}
+              <span className="text-muted-foreground">{dict.dashboard.masteryHint(SOLID_MIN_SEEN, SOLID_MIN_ACCURACY)}</span>
+            </div>
+          )}
+        </div>
         <ChapterTable rows={chapterRows} locale={locale} basePath="/progress" searchParams={sp} />
       </section>
 

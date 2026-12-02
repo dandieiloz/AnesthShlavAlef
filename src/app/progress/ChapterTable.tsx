@@ -6,22 +6,52 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { usefulnessTone, TONE_ROW_CLASS, TONE_BADGE_CLASS, toneLabel } from "@/lib/usefulness";
 import { getDictionary } from "@/lib/i18n";
 import type { Locale } from "@/lib/locale";
+import { cn } from "@/lib/utils";
 
-const CHAPTER_SORT_FIELDS = ["chapter", "title", "attempts", "correct", "accuracy", "usefulness"] as const;
+const CHAPTER_SORT_FIELDS = ["chapter", "title", "seen", "correct", "accuracy", "mastery", "usefulness"] as const;
 type ChapterSortField = (typeof CHAPTER_SORT_FIELDS)[number];
 type SortOrder = "asc" | "desc";
+
+export type Mastery = "notStarted" | "learning" | "solid";
+
+/** "Solid" needs enough questions seen to mean something, and a high latest-answer accuracy. */
+export const SOLID_MIN_SEEN = 10;
+export const SOLID_MIN_ACCURACY = 75;
+
+export function masteryOf(seen: number, accuracy: number, pool: number): Mastery {
+  if (seen === 0) return "notStarted";
+  // Small chapters can't offer 10 questions: then all of them is enough.
+  const enough = seen >= Math.min(SOLID_MIN_SEEN, Math.max(pool, 1));
+  return enough && accuracy >= SOLID_MIN_ACCURACY ? "solid" : "learning";
+}
+
+const MASTERY_RANK: Record<Mastery, number> = { notStarted: 0, learning: 1, solid: 2 };
+export const MASTERY_BADGE_CLASS: Record<Mastery, string> = {
+  solid: "border-transparent bg-success/15 text-success hover:bg-success/15",
+  learning: "border-transparent bg-amber-500/15 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300",
+  notStarted: "border-transparent bg-muted text-muted-foreground hover:bg-muted",
+};
 
 export interface ChapterStatRow {
   chapterNumber: number;
   title: string;
-  attempts: number;
+  /** Distinct questions answered in this chapter. */
+  seen: number;
+  /** Questions currently available in this chapter. */
+  pool: number;
+  /** Questions whose latest answer was correct. */
   correct: number;
+  /** correct / seen, by latest answer per question. */
   accuracy: number;
+  mastery: Mastery;
   usefulness: number | null;
 }
 
-function isChapterSortField(value: unknown): value is ChapterSortField {
-  return typeof value === "string" && CHAPTER_SORT_FIELDS.includes(value as ChapterSortField);
+function parseSortField(value: unknown): ChapterSortField {
+  if (value === "attempts") return "seen"; // old links
+  return typeof value === "string" && CHAPTER_SORT_FIELDS.includes(value as ChapterSortField)
+    ? (value as ChapterSortField)
+    : "chapter";
 }
 
 function compareNullableNumber(a: number | null, b: number | null) {
@@ -29,6 +59,10 @@ function compareNullableNumber(a: number | null, b: number | null) {
   if (a === null) return 1;
   if (b === null) return -1;
   return a - b;
+}
+
+function barClass(accuracy: number) {
+  return accuracy >= 70 ? "bg-success" : accuracy >= 50 ? "bg-warning" : "bg-destructive";
 }
 
 /** Per-chapter performance table with server-side (URL) sorting. */
@@ -45,9 +79,7 @@ export function ChapterTable({
 }) {
   const dict = getDictionary(locale);
   const t = dict.dashboard;
-  const chapterSort: ChapterSortField = isChapterSortField(searchParams?.chapterSort)
-    ? searchParams!.chapterSort as ChapterSortField
-    : "chapter";
+  const chapterSort = parseSortField(searchParams?.chapterSort);
   const chapterOrder: SortOrder = searchParams?.chapterOrder === "desc" ? "desc" : "asc";
 
   const sorted = [...rows].sort((a, b) => {
@@ -59,14 +91,17 @@ export function ChapterTable({
       case "title":
         cmp = a.title.localeCompare(b.title, locale);
         break;
-      case "attempts":
-        cmp = a.attempts - b.attempts;
+      case "seen":
+        cmp = a.seen - b.seen;
         break;
       case "correct":
         cmp = a.correct - b.correct;
         break;
       case "accuracy":
         cmp = a.accuracy - b.accuracy;
+        break;
+      case "mastery":
+        cmp = MASTERY_RANK[a.mastery] - MASTERY_RANK[b.mastery] || a.accuracy - b.accuracy;
         break;
       case "usefulness":
         cmp = compareNullableNumber(a.usefulness, b.usefulness);
@@ -121,20 +156,17 @@ export function ChapterTable({
               <span className="w-6 shrink-0 text-center font-mono text-sm font-medium text-muted-foreground">{row.chapterNumber}</span>
               <div className="min-w-0 flex-1 space-y-1.5">
                 <p className="line-clamp-2 text-sm font-medium leading-snug">{row.title}</p>
-                <div className="flex items-center gap-2">
-                  <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className={`h-full rounded-full ${
-                        row.accuracy >= 70 ? "bg-success" : row.accuracy >= 50 ? "bg-warning" : "bg-destructive"
-                      }`}
-                      style={{ width: `${row.accuracy}%` }}
-                    />
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <div className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-muted">
+                    <div className={`h-full rounded-full ${barClass(row.accuracy)}`} style={{ width: `${row.accuracy}%` }} />
                   </div>
                   <span className="text-xs tabular-nums">{row.accuracy}%</span>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    {row.correct}/{row.attempts}
+                    {row.correct}/{row.seen}
                   </span>
-                  <Badge className={`ms-auto shrink-0 text-[10px] ${TONE_BADGE_CLASS[tone]}`}>{toneLabel(tone, locale)}</Badge>
+                  <Badge className={`ms-auto shrink-0 text-[10px] ${MASTERY_BADGE_CLASS[row.mastery]}`}>
+                    {t.mastery[row.mastery]}
+                  </Badge>
                 </div>
               </div>
               <Button asChild variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-xs text-primary">
@@ -147,14 +179,15 @@ export function ChapterTable({
 
       {/* Tablet and up: full sortable table */}
       <div className="hidden overflow-x-auto rounded-lg border sm:block">
-        <Table className="min-w-[640px]">
+        <Table className="min-w-[720px]">
           <TableHeader>
             <TableRow>
               <SortHead field="chapter" label={t.chapterCol} className="w-12 text-center" />
               <SortHead field="title" label={t.titleCol} />
-              <SortHead field="attempts" label={t.attemptsCol} className="w-20 text-center" />
-              <SortHead field="correct" label={t.correctCol} className="w-20 text-center" />
+              <SortHead field="seen" label={t.seenCol} className="w-24 text-center" />
+              <SortHead field="correct" label={t.correctCol} className="w-16 text-center" />
               <SortHead field="accuracy" label={t.accuracyCol} className="w-28 text-center" />
+              <SortHead field="mastery" label={t.masteryCol} className="w-24 text-center" />
               <SortHead field="usefulness" label={t.usefulnessCol} className="w-32 text-center" />
               <TableHead className="w-20 text-center" />
             </TableRow>
@@ -166,20 +199,24 @@ export function ChapterTable({
                 <TableRow key={row.chapterNumber} className={TONE_ROW_CLASS[tone]}>
                   <TableCell className="text-center font-mono text-sm font-medium">{row.chapterNumber}</TableCell>
                   <TableCell className="font-medium">{row.title}</TableCell>
-                  <TableCell className="text-center text-muted-foreground">{row.attempts}</TableCell>
-                  <TableCell className="text-center text-muted-foreground">{row.correct}</TableCell>
+                  <TableCell className="text-center tabular-nums">
+                    <span>{row.seen}</span>
+                    {row.pool > 0 && <span className="text-xs text-muted-foreground">/{Math.max(row.pool, row.seen)}</span>}
+                  </TableCell>
+                  <TableCell className="text-center text-muted-foreground tabular-nums">{row.correct}</TableCell>
                   <TableCell className="text-center">
                     <div className="flex items-center justify-center gap-1.5">
                       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
                         <div
-                          className={`h-full rounded-full transition-all ${
-                            row.accuracy >= 70 ? "bg-success" : row.accuracy >= 50 ? "bg-warning" : "bg-destructive"
-                          }`}
+                          className={`h-full rounded-full transition-all ${barClass(row.accuracy)}`}
                           style={{ width: `${row.accuracy}%` }}
                         />
                       </div>
                       <span className="text-xs tabular-nums">{row.accuracy}%</span>
                     </div>
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <Badge className={cn("text-xs", MASTERY_BADGE_CLASS[row.mastery])}>{t.mastery[row.mastery]}</Badge>
                   </TableCell>
                   <TableCell className="text-center">
                     <Badge className={`text-xs ${TONE_BADGE_CLASS[tone]}`}>
