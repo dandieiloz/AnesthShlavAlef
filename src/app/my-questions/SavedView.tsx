@@ -5,13 +5,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { toggleBookmarkAction } from "@/app/(user)/actions";
+import { SavedBookmarkButton } from "./SavedBookmarkButton";
 import { AnswerExplanation, type EvidenceCitationDisplay } from "@/components/AnswerExplanation";
 import { QuestionImage } from "@/components/QuestionImage";
 import { QuestionVideo } from "@/components/QuestionVideo";
 import { BookmarksSearch } from "@/components/BookmarksSearch";
 import { BookmarksSort, type BookmarksSortValue } from "@/components/BookmarksSort";
-import { Bookmark, BookmarkX, BookOpen } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { RetestOptions } from "@/components/retest/RetestOptions";
 import { HideAnswersSwitch } from "@/components/retest/HideAnswersSwitch";
 import type { Locale } from "@/lib/locale";
@@ -242,21 +242,17 @@ export async function SavedView({
                           {qT.stem}
                         </p>
                       </div>
-                      <form action={toggleBookmarkAction}>
-                        <input type="hidden" name="questionId" value={q.id} />
-                        <button
-                          type="submit"
-                          title={isBookmarked ? t.removeBookmark : t.addBookmark}
-                          className={
-                            isBookmarked
-                              ? "shrink-0 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-amber-500 hover:text-destructive hover:bg-destructive/10 transition-colors"
-                              : "shrink-0 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 transition-colors"
-                          }
-                        >
-                          {isBookmarked ? <BookmarkX className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
-                          {isBookmarked ? t.remove : t.addBookmark}
-                        </button>
-                      </form>
+                      <SavedBookmarkButton
+                        questionId={q.id}
+                        isBookmarked={isBookmarked}
+                        labels={{
+                          remove: t.remove,
+                          removeTitle: t.removeBookmark,
+                          add: t.addBookmark,
+                          removed: t.removedToast,
+                          undo: t.undo,
+                        }}
+                      />
                     </div>
                     <QuestionImage url={q.imageUrl} alt={q.imageAlt} />
                     <QuestionVideo url={q.videoUrl} />

@@ -1,5 +1,5 @@
-import { NarrowSkeleton } from "@/components/PageSkeleton";
+import { QuizSkeleton } from "@/components/PageSkeleton";
 
 export default function Loading() {
-  return <NarrowSkeleton />;
+  return <QuizSkeleton />;
 }

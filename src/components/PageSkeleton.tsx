@@ -83,3 +83,59 @@ export function NarrowSkeleton() {
     </div>
   );
 }
+
+/** The quiz runner: focus bar, question, four options, actions. */
+export function QuizSkeleton() {
+  return (
+    <div className="mx-auto max-w-3xl space-y-5" aria-busy="true">
+      <div className="space-y-2 border-b pb-2">
+        <div className="flex items-center justify-between gap-3">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-6 w-28" />
+        </div>
+        <Skeleton className="h-1.5 w-full rounded-full" />
+      </div>
+      <div className="flex items-center gap-2">
+        <Skeleton className="h-5 w-14 rounded-full" />
+        <Skeleton className="h-4 w-48" />
+      </div>
+      <div className="space-y-5 rounded-xl border bg-card p-6">
+        <div className="space-y-2">
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-5 w-11/12" />
+          <Skeleton className="h-5 w-2/3" />
+        </div>
+        <div className="space-y-3">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-12 w-full rounded-lg" />
+          ))}
+        </div>
+        <Skeleton className="h-11 w-full rounded-md" />
+      </div>
+    </div>
+  );
+}
+
+/** The quiz builder: mode cards, picker list, summary column. */
+export function BuilderSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-5 sm:space-y-6" aria-busy="true">
+      <Skeleton className="h-4 w-16" />
+      <Title />
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <CardBlock key={i} className="h-20" />
+        ))}
+      </div>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="space-y-3">
+          <Skeleton className="h-10 w-full rounded-lg" />
+          {Array.from({ length: 6 }, (_, i) => (
+            <CardBlock key={i} className="h-14" />
+          ))}
+        </div>
+        <CardBlock className="hidden h-72 lg:block" />
+      </div>
+    </div>
+  );
+}

@@ -1074,6 +1074,17 @@ export function QuizRunner(props: Props) {
           />
         </div>
 
+        {/* Screen readers: announce the result when an answer is revealed. */}
+        <p className="sr-only" role="status" aria-live="polite">
+          {showReveal
+            ? isCorrectChoice
+              ? t.correct
+              : `${t.incorrect}. ${t.correctAnswerLabel} ${HEBREW_LETTERS[OPTION_KEYS.indexOf(correctChoice)]}, ${
+                  display[`option${correctChoice}` as "optionA" | "optionB" | "optionC" | "optionD"]
+                }`
+            : ""}
+        </p>
+
         {/* Question card */}
         <Card>
           <CardContent className="pt-6 space-y-5">
@@ -1138,6 +1149,8 @@ export function QuizRunner(props: Props) {
                     }
                     className={[
                       "flex items-start gap-3 rounded-lg border p-3.5 text-sm transition-colors",
+                      // The radio is visually hidden: show keyboard focus on the card.
+                      "has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-background",
                       displayRevealed
                         ? "cursor-default"
                         : isEliminated

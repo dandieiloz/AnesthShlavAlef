@@ -1,5 +1,5 @@
-import { NarrowSkeleton } from "@/components/PageSkeleton";
+import { BuilderSkeleton } from "@/components/PageSkeleton";
 
 export default function Loading() {
-  return <NarrowSkeleton />;
+  return <BuilderSkeleton />;
 }

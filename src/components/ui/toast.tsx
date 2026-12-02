@@ -14,7 +14,8 @@ const ToastViewport = React.forwardRef<
   <ToastPrimitive.Viewport
     ref={ref}
     className={cn(
-      "fixed top-0 z-[100] flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:bottom-0 sm:end-0 sm:top-auto sm:flex-col md:max-w-[420px]",
+      // Phones: just above the bottom tab bar (thumb reach, keeps the header visible).
+      "fixed bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-[100] flex max-h-screen w-full flex-col gap-2 p-4 sm:bottom-0 sm:end-0 md:max-w-[420px]",
       className
     )}
     {...props}
