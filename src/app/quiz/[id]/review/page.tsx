@@ -32,6 +32,7 @@ import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere } from "@/lib/plan";
 import { getAnswerDistributions } from "@/lib/answer-distribution";
 import { QuizResultSummary, groupResultsByChapter } from "@/components/quizzes/QuizResultSummary";
+import { ReviewFilterBar, type ReviewFilter } from "./ReviewFilterBar";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
 
@@ -40,12 +41,13 @@ export default async function QuizReviewPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ wrong?: string }>;
+  searchParams: Promise<{ wrong?: string; filter?: string }>;
 }) {
   const me = await requireCompletedProfile();
   const { id } = await params;
-  const { wrong } = await searchParams;
-  const showWrongOnly = wrong === "1";
+  const { wrong, filter } = await searchParams;
+  const initialFilter: ReviewFilter =
+    filter === "wrong" || filter === "unsure" || filter === "bookmarked" ? filter : wrong === "1" ? "wrong" : "all";
 
   const [uiLocale, contentLocale] = await Promise.all([getLocale(), getContentLocale()]);
   const dict = getDictionary(uiLocale);
@@ -182,10 +184,6 @@ export default async function QuizReviewPage({
   const correct = [...attemptMap.values()].filter((a) => a.isCorrect).length;
   const wrongCount = total - correct;
 
-  const filtered = showWrongOnly
-    ? questions.filter((q) => !attemptMap.get(q.id)?.isCorrect)
-    : questions;
-
   const ChevronIcon = uiLocale === "he" ? ChevronLeft : ChevronRight;
   const ArrowIcon = uiLocale === "he" ? ArrowRight : ArrowLeft;
 
@@ -206,29 +204,10 @@ export default async function QuizReviewPage({
           <h1 className="font-display text-2xl font-bold">{t.title}</h1>
         </div>
 
-        {/* Filter toggle */}
-        <div className="flex items-center gap-2 self-start">
-          {showWrongOnly ? (
-            <Button asChild variant="ghost" size="sm" className="text-xs">
-              <Link href={`/quiz/${id}/review`}>{t.showAll(total)}</Link>
-            </Button>
-          ) : null}
-          <Button
-            asChild
-            variant={showWrongOnly ? "default" : "outline"}
-            size="sm"
-            className="text-xs"
-          >
-            <Link href={`/quiz/${id}/review${showWrongOnly ? "" : "?wrong=1"}`}>
-              {showWrongOnly ? t.filterWrongOnly : t.wrongOnlyToggle(wrongCount)}
-            </Link>
-          </Button>
-        </div>
       </div>
 
       {/* Result summary: accuracy, chapter breakdown, redo mistakes */}
-      {!showWrongOnly && (
-        <QuizResultSummary
+      <QuizResultSummary
           quizId={quiz.id}
           correct={correct}
           total={total}
@@ -241,21 +220,27 @@ export default async function QuizReviewPage({
           t={dict.quiz}
           chapterLabel={dict.common.chapter}
         />
-      )}
 
-      {/* Question list */}
-      {filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-16 text-center text-sm text-muted-foreground">
-            {t.allCorrect}
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-4">
-          {filtered.map((q, i) => {
+      {/* Filters + question list */}
+      <ReviewFilterBar
+        quizId={quiz.id}
+        initialFilter={initialFilter}
+        counts={{ all: total, wrong: wrongCount, bookmarked: questions.filter((q) => bookmarkedIds.has(q.id)).length }}
+        labels={{
+          filtersLabel: t.filtersLabel,
+          all: t.filterAll,
+          wrong: t.filterWrong,
+          unsure: t.filterUnsure,
+          bookmarked: t.filterBookmarked,
+          empty: t.filterEmpty,
+          allCorrect: t.allCorrect,
+        }}
+      />
+        <div className="space-y-4" data-review-list="" data-filter={initialFilter}>
+          {questions.map((q, i) => {
             const attempt = attemptMap.get(q.id)!;
             const isBookmarked = bookmarkedIds.has(q.id);
-            const displayIndex = showWrongOnly ? questions.indexOf(q) + 1 : i + 1;
+            const displayIndex = i + 1;
             const qT = tQuestion.get(q.id)!;
             const optionTexts = [qT.optionA, qT.optionB, qT.optionC, qT.optionD];
             const comments = q.forumThread?.replies ?? [];
@@ -267,6 +252,10 @@ export default async function QuizReviewPage({
             return (
               <Card
                 key={q.id}
+                data-review-item=""
+                data-qid={q.id}
+                data-wrong={attempt.isCorrect ? undefined : ""}
+                data-bookmarked={isBookmarked ? "" : undefined}
                 className={`overflow-hidden border-2 ${
                   attempt.isCorrect ? "border-success/25" : "border-destructive/30"
                 }`}
@@ -502,7 +491,6 @@ export default async function QuizReviewPage({
             );
           })}
         </div>
-      )}
 
       {/* Bottom nav */}
       <div className="flex items-center justify-between gap-3 pt-2">

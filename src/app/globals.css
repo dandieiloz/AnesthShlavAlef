@@ -368,3 +368,10 @@
 main:has(.full-bleed-page) {
   max-width: none;
 }
+
+/* Quiz review filters (ReviewFilterBar): hide cards that don't match. */
+[data-review-list][data-filter="wrong"] > [data-review-item]:not([data-wrong]),
+[data-review-list][data-filter="unsure"] > [data-review-item]:not([data-unsure]),
+[data-review-list][data-filter="bookmarked"] > [data-review-item]:not([data-bookmarked]) {
+  display: none;
+}

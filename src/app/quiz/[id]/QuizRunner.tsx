@@ -42,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { QuizResultSummary, groupResultsByChapter } from "@/components/quizzes/QuizResultSummary";
+import { UNSURE_STORAGE_PREFIX } from "./review/ReviewFilterBar";
 import { AnswerExplanation } from "@/components/AnswerExplanation";
 import { ReportAnswerForm } from "@/components/ReportAnswerForm";
 import { QuestionImage } from "@/components/QuestionImage";
@@ -826,6 +827,11 @@ export function QuizRunner(props: Props) {
       await submitFullQuizAction({ quizId: props.quizId, answers });
       try {
         window.localStorage.removeItem(SESSION_STORAGE_PREFIX + props.quizId);
+        // Keep the "unsure" marks for the review page's Unsure filter
+        // (they aren't stored server-side).
+        if (unsureIds.size > 0) {
+          window.localStorage.setItem(UNSURE_STORAGE_PREFIX + props.quizId, JSON.stringify([...unsureIds]));
+        }
       } catch {
         /* ignore storage errors */
       }
