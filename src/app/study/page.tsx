@@ -14,7 +14,10 @@ import { getHospitalActivity24h, summarizeCommunity } from "@/lib/community-stat
 import { ForumPreview } from "@/app/forum/ForumPreview";
 import { ContinueQuizCard } from "@/components/quizzes/PracticeList";
 import { getPracticeOverview } from "@/lib/practice-diary";
-import { PlusCircle, RotateCcw, Bookmark, Calculator, Flame, CalendarClock, ChevronLeft, ChevronRight, Sparkles, Target } from "lucide-react";
+import { getSpacedReview, type SpacedReviewSummary } from "@/lib/spaced-review";
+import { createReviewQuizAction } from "@/app/(user)/review-quiz-actions";
+import { SubmitButton } from "@/components/SubmitButton";
+import { PlusCircle, RotateCcw, Bookmark, Calculator, Flame, CalendarClock, ChevronLeft, ChevronRight, Sparkles, Target, Brain, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getUserProgress } from "@/lib/user-progress";
 import { LEVEL_ICONS } from "@/lib/progress-level";
@@ -49,7 +52,7 @@ export default async function HomePage() {
   const t = dict.homePage;
   const tStudy = dict.study;
 
-  const [dbUser, quizData, plan, counts, heatmap, hospitalRows, level, practice] = await Promise.all([
+  const [dbUser, quizData, plan, counts, heatmap, hospitalRows, level, practice, spaced] = await Promise.all([
     db.user.findUnique({ where: { id: me.id }, select: { residencyYear: true } }),
     getQuizRows(me),
     getExamPlanData(me),
@@ -58,6 +61,7 @@ export default async function HomePage() {
     getHospitalActivity24h(),
     getUserProgress(me.id),
     getPracticeOverview(me),
+    getSpacedReview(me),
   ]);
 
   const { rows: quizRows, totalCount } = quizData;
@@ -139,6 +143,8 @@ export default async function HomePage() {
           streak={streak}
         />
       </div>
+
+      <DueReviewCard locale={locale} spaced={spaced} />
 
       {/* Shortcuts */}
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -388,5 +394,54 @@ function CommunityLine({
         </p>
       )}
     </div>
+  );
+}
+
+/** Questions per one-tap review session; the rest wait for the next one. */
+const DUE_SESSION_SIZE = 20;
+
+function DueReviewCard({ locale, spaced }: { locale: Locale; spaced: SpacedReviewSummary }) {
+  const t = getDictionary(locale).homePage;
+  const due = spaced.dueIds.length;
+  if (due === 0) {
+    if (spaced.inReview === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-success/30 bg-success/5 px-4 py-2.5 text-sm">
+        <span className="flex items-center gap-2 font-medium text-success">
+          <CheckCircle2 className="h-4 w-4" />
+          {t.dueClear}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {spaced.dueTomorrow > 0 ? t.dueTomorrow(spaced.dueTomorrow) : t.dueInReview(spaced.inReview)}
+        </span>
+      </div>
+    );
+  }
+  // Show one session's worth, not the whole backlog (can be hundreds at first).
+  const session = Math.min(due, DUE_SESSION_SIZE);
+  return (
+    <Card className="border-primary/30 bg-gradient-to-l from-primary/10 via-primary/5 to-transparent rtl:bg-gradient-to-r">
+      <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:gap-4 sm:p-5">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+            <Brain className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-medium text-primary">{t.dueTitle}</p>
+            <p className="font-display text-base font-bold leading-snug">{t.dueBody(session)}</p>
+            {due > session && <p className="text-xs text-muted-foreground">{t.dueBacklog(due - session)}</p>}
+            <p className="hidden text-xs text-muted-foreground sm:block">{t.dueHint}</p>
+          </div>
+        </div>
+        <form action={createReviewQuizAction} className="shrink-0">
+          <input type="hidden" name="reviewSource" value="due" />
+          <input type="hidden" name="questionLimit" value={DUE_SESSION_SIZE} />
+          <SubmitButton size="lg" className="w-full gap-2 sm:w-auto">
+            <Brain className="h-4 w-4" />
+            {t.dueCta(session)}
+          </SubmitButton>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

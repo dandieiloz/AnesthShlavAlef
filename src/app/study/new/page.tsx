@@ -6,6 +6,7 @@ import { TriangleAlert } from "lucide-react";
 import { QuizConfigSection } from "./QuizConfigSection";
 import { getLocale, getContentLocale } from "@/lib/locale";
 import { getMyQuestionCounts } from "@/lib/my-questions";
+import { getSpacedReview } from "@/lib/spaced-review";
 import { shortDateLabel } from "@/lib/quiz-names";
 import { getDictionary } from "@/lib/i18n";
 import { getTranslatedFields } from "@/lib/translate";
@@ -30,13 +31,16 @@ export default async function NewQuizPage({
   const preselectedChapter = chapter ? Number(chapter) : null;
   const initialMode: "chapters" | "exam" | "scores" | "review" =
     mode === "exam" ? "exam" : mode === "scores" ? "scores" : mode === "review" ? "review" : "chapters";
-  const initialReviewSource = source === "saved" ? "saved" : "wrong";
 
   const [locale, contentLocale] = await Promise.all([getLocale(), getContentLocale()]);
   const dict = getDictionary(locale);
   const t = dict.studyNew;
 
-  const reviewCounts = await getMyQuestionCounts(me, contentLocale);
+  const [reviewCounts, spaced] = await Promise.all([getMyQuestionCounts(me, contentLocale), getSpacedReview(me)]);
+  const dueCount = spaced.dueIds.length;
+  // Default the review list to today's spaced review when anything is due.
+  const initialReviewSource: "wrong" | "saved" | "due" =
+    source === "saved" || source === "wrong" || source === "due" ? source : dueCount > 0 ? "due" : "wrong";
 
   const scoreConfidence = await db.scoreConfidence.findMany({
     where: { userId: me.id },
@@ -191,7 +195,7 @@ export default async function NewQuizPage({
               initialInstitute={inst ?? null}
               initialYear={year ?? null}
               confidence={confidenceMap}
-              reviewCounts={{ wrong: reviewCounts.wrong, saved: reviewCounts.saved }}
+              reviewCounts={{ wrong: reviewCounts.wrong, saved: reviewCounts.saved, due: dueCount }}
               initialReviewSource={initialReviewSource}
               dateLabel={shortDateLabel()}
             />

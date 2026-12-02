@@ -14,6 +14,7 @@ import {
   X,
   Zap,
   Play,
+  CalendarClock,
 } from "lucide-react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -32,7 +33,7 @@ const MODE_STORAGE_KEY = "quizAnswerMode";
 const SETUP_MODE_STORAGE_KEY = "quizSetupMode";
 type AnswerMode = "immediate" | "full";
 type SetupMode = "chapters" | "exam" | "scores" | "review";
-type ReviewSource = "wrong" | "saved";
+type ReviewSource = "wrong" | "saved" | "due";
 
 interface ChapterRow {
   id: number;
@@ -84,7 +85,7 @@ export function QuizConfigSection({
   initialInstitute = null,
   initialYear = null,
   confidence = {},
-  reviewCounts = { wrong: 0, saved: 0 },
+  reviewCounts = { wrong: 0, saved: 0, due: 0 },
   initialReviewSource = "wrong",
   dateLabel = "",
 }: {
@@ -96,7 +97,7 @@ export function QuizConfigSection({
   initialInstitute?: string | null;
   initialYear?: string | null;
   confidence?: Record<string, ConfidenceLevel>;
-  reviewCounts?: { wrong: number; saved: number };
+  reviewCounts?: { wrong: number; saved: number; due: number };
   initialReviewSource?: ReviewSource;
   /** "DD.MM" appended to automatic quiz names so repeats are distinguishable. */
   dateLabel?: string;
@@ -218,7 +219,8 @@ export function QuizConfigSection({
 
   // ── Name ────────────────────────────────────────────────────────────────
   const stamp = (base: string) => (dateLabel ? `${base} · ${dateLabel}` : base);
-  const reviewBaseName = reviewSource === "wrong" ? t.reviewNameWrong : t.reviewNameSaved;
+  const reviewBaseName =
+    reviewSource === "wrong" ? t.reviewNameWrong : reviewSource === "due" ? t.reviewNameDue : t.reviewNameSaved;
   const autoName =
     setupMode === "exam"
       ? institute && yearKey
@@ -240,7 +242,9 @@ export function QuizConfigSection({
       : setupMode === "review"
         ? reviewSource === "wrong"
           ? t.reviewWrong
-          : t.reviewSaved
+          : reviewSource === "due"
+            ? t.reviewDue
+            : t.reviewSaved
         : selectedRows.length > 0
           ? t.summaryChapters(selectedRows.length)
           : t.summaryNoChapters;
@@ -380,8 +384,8 @@ export function QuizConfigSection({
             {setupMode === "review" && (
               <Section step={1} title={t.reviewSourceLabel} hint={t.reviewHint}>
                 <input type="hidden" name="reviewSource" value={reviewSource} />
-                <div className="grid gap-2 sm:grid-cols-2 sm:gap-3" role="radiogroup" aria-label={t.reviewSourceLabel}>
-                  {(["wrong", "saved"] as const).map((src) => (
+                <div className="grid gap-2 sm:grid-cols-3 sm:gap-3" role="radiogroup" aria-label={t.reviewSourceLabel}>
+                  {(["due", "wrong", "saved"] as const).map((src) => (
                     <ChoiceCard
                       key={src}
                       selected={reviewSource === src}
@@ -389,9 +393,11 @@ export function QuizConfigSection({
                         setReviewSource(src);
                         setLimit(null);
                       }}
-                      icon={src === "wrong" ? CircleX : Bookmark}
-                      title={src === "wrong" ? t.reviewWrong : t.reviewSaved}
-                      description={src === "wrong" ? t.reviewWrongDesc : t.reviewSavedDesc}
+                      icon={src === "wrong" ? CircleX : src === "due" ? CalendarClock : Bookmark}
+                      title={src === "wrong" ? t.reviewWrong : src === "due" ? t.reviewDue : t.reviewSaved}
+                      description={
+                        src === "wrong" ? t.reviewWrongDesc : src === "due" ? t.reviewDueDesc : t.reviewSavedDesc
+                      }
                       meta={
                         <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums text-foreground">
                           {reviewCounts[src]}

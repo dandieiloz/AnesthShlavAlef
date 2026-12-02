@@ -8,9 +8,10 @@ import { hasUsableAnswerWhere, questionAccessWhere } from "@/lib/plan";
 import { getSavedQuestionIds, getWrongQuestionIds } from "@/lib/my-questions";
 import { reviewQuizBaseName, withDate } from "@/lib/quiz-names";
 import { recordStandaloneAttempt } from "@/lib/standalone-attempt";
+import { getSpacedReview } from "@/lib/spaced-review";
 
 const ReviewQuizSchema = z.object({
-  source: z.enum(["wrong", "saved"]),
+  source: z.enum(["wrong", "saved", "due"]),
   name: z.string().max(200).optional(),
   questionLimit: z.coerce.number().int().min(1).optional(),
 });
@@ -26,7 +27,8 @@ function shuffle<T>(arr: T[]): T[] {
 
 /**
  * Build a quiz from the user's own question lists: questions whose latest
- * answer was wrong, or saved (bookmarked / highlighted) questions. The quiz is
+ * answer was wrong, saved (bookmarked / highlighted) questions, or mistakes
+ * due for spaced review today (see lib/spaced-review). The quiz is
  * a fixed, shuffled set, so already-answered questions are served again.
  */
 export async function createReviewQuizAction(formData: FormData) {
@@ -40,7 +42,11 @@ export async function createReviewQuizAction(formData: FormData) {
   const [locale, contentLocale] = await Promise.all([getLocale(), getContentLocale()]);
 
   const candidateIds =
-    data.source === "wrong" ? await getWrongQuestionIds(me) : await getSavedQuestionIds(me, contentLocale);
+    data.source === "wrong"
+      ? await getWrongQuestionIds(me)
+      : data.source === "due"
+        ? (await getSpacedReview(me)).dueIds
+        : await getSavedQuestionIds(me, contentLocale);
 
   // Keep only questions that can actually be served (usable answer, plan gate).
   const planGate = await questionAccessWhere(me);
@@ -55,7 +61,14 @@ export async function createReviewQuizAction(formData: FormData) {
     redirect(`/study/new?mode=review&source=${data.source}&empty=1`);
   }
 
-  const picked = shuffle(usable).slice(0, data.questionLimit ?? usable.length);
+  // Spaced review takes the most overdue first (candidateIds is ordered that
+  // way) and shuffles within the session; the other lists are random samples.
+  const limit = data.questionLimit ?? usable.length;
+  const rank = new Map(candidateIds.map((id, i) => [id, i]));
+  const picked =
+    data.source === "due"
+      ? shuffle([...usable].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!).slice(0, limit))
+      : shuffle(usable).slice(0, limit);
   const chapterIds = [...new Set(picked.flatMap((q) => q.chapterIds))];
 
   const baseName = data.name?.trim() || withDate(reviewQuizBaseName(data.source, locale));

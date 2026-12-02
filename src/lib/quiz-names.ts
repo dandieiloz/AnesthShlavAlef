@@ -16,9 +16,12 @@ export function withDate(base: string, date: Date = new Date()): string {
   return `${base} · ${shortDateLabel(date)}`;
 }
 
-export type ReviewSource = "wrong" | "saved";
+export type ReviewSource = "wrong" | "saved" | "due";
 
 export function reviewQuizBaseName(source: ReviewSource, locale: Locale): string {
-  if (locale === "he") return source === "wrong" ? "טעויות" : "שמורות";
-  return source === "wrong" ? "Mistakes" : "Saved";
+  const names = {
+    he: { wrong: "טעויות", saved: "שמורות", due: "חזרה מרווחת" },
+    en: { wrong: "Mistakes", saved: "Saved", due: "Spaced review" },
+  };
+  return names[locale === "he" ? "he" : "en"][source];
 }
