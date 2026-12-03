@@ -1,7 +1,7 @@
 "use server";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth";
-import { generateExplanationForQuestion } from "@/lib/rag";
+import { runGenerationJob, type RunJobResult } from "@/lib/run-generation-job";
 import { revalidatePath } from "next/cache";
 import type { JobStatus } from "@prisma/client";
 import {
@@ -15,60 +15,22 @@ import { hashQuestion } from "@/lib/rag/hash";
 
 // ─── Types returned to the client ───────────────────────────────────────────
 
-export type RunJobResult =
-  | { ok: true; jobId: number; status: "DONE" }
-  | { ok: false; jobId: number; status: "FAILED" | "NOT_CLAIMABLE"; error?: string };
+export type { RunJobResult } from "@/lib/run-generation-job";
 
 export type EnqueueResult =
   | { ok: true; jobId: number }
   | { ok: false; error: string };
 
 // ─── Run a single job (PENDING|FAILED → PROCESSING → DONE|FAILED) ───────────
+// The queue page runs jobs in parallel through /api/admin/queue/run (Server
+// Actions called from the client run one at a time); this action stays for
+// single-job callers.
 
 export async function runJobAction(jobId: number): Promise<RunJobResult> {
   await requireAdmin();
-
-  // Transactional claim — only claim if still PENDING or FAILED
-  const claimed = await db.answerGenerationJob.updateMany({
-    where: { id: jobId, status: { in: ["PENDING", "FAILED"] } },
-    data: { status: "PROCESSING", startedAt: new Date(), attempts: { increment: 1 } },
-  });
-
-  if (claimed.count === 0) {
-    return { ok: false, jobId, status: "NOT_CLAIMABLE", error: "כבר בעיבוד או לא ניתן לבצע" };
-  }
-
-  const job = await db.answerGenerationJob.findUnique({ where: { id: jobId } });
-  if (!job) return { ok: false, jobId, status: "NOT_CLAIMABLE", error: "Job not found" };
-
-  // REGENERATE jobs stage their output as a GeminiAnswerCandidate; the live
-  // GeminiAnswer is preserved until an admin accepts the candidate from
-  // /admin/candidates. Wipe any prior candidate so the latest run wins.
-  if (job.kind === "REGENERATE") {
-    await db.geminiAnswerCandidate.deleteMany({ where: { questionId: job.questionId } });
-  }
-
-  try {
-    await generateExplanationForQuestion(job.questionId, {
-      hint: job.regenerationHint ?? undefined,
-      mode: job.kind === "REGENERATE" ? "candidate" : "answer",
-      jobId: job.id,
-    });
-    await db.answerGenerationJob.update({
-      where: { id: jobId },
-      data: { status: "DONE", finishedAt: new Date(), lastError: null },
-    });
-    revalidatePath("/admin/queue");
-    return { ok: true, jobId, status: "DONE" };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    await db.answerGenerationJob.update({
-      where: { id: jobId },
-      data: { status: "FAILED", finishedAt: new Date(), lastError: msg },
-    });
-    revalidatePath("/admin/queue");
-    return { ok: false, jobId, status: "FAILED", error: msg };
-  }
+  const result = await runGenerationJob(jobId);
+  if (result.status !== "NOT_CLAIMABLE") revalidatePath("/admin/queue");
+  return result;
 }
 
 // ─── Cancel one or more jobs ─────────────────────────────────────────────────
@@ -113,6 +75,29 @@ export async function enqueueInitialJobAction(
   revalidatePath("/admin/queue");
   revalidatePath(`/history/${questionId}`);
   return { ok: true, jobId: job.id };
+}
+
+/** Bulk version of enqueueInitialJobAction — skips questions that already have an open job. */
+export async function enqueueInitialBatchAction(
+  questionIds: number[],
+): Promise<{ enqueued: number; skipped: number }> {
+  await requireAdmin();
+  if (questionIds.length === 0) return { enqueued: 0, skipped: 0 };
+
+  const existing = await db.answerGenerationJob.findMany({
+    where: { questionId: { in: questionIds }, status: { in: ["PENDING", "PROCESSING"] } },
+    select: { questionId: true },
+  });
+  const blocked = new Set(existing.map((e) => e.questionId));
+  const toCreate = [...new Set(questionIds)].filter((id) => !blocked.has(id));
+
+  if (toCreate.length > 0) {
+    await db.answerGenerationJob.createMany({
+      data: toCreate.map((questionId) => ({ questionId, kind: "INITIAL" as const })),
+    });
+  }
+  revalidatePath("/admin/queue");
+  return { enqueued: toCreate.length, skipped: blocked.size };
 }
 
 // ─── Enqueue a re-generation job ──────────────────────────────────────────────
@@ -282,6 +267,7 @@ export async function estimateJobsCostAction(
           optionC: true,
           optionD: true,
           stemEn: true,
+          correctAnswer: true,
         },
       },
     },
@@ -314,6 +300,8 @@ export async function estimateJobsCostAction(
       optionD: j.question.optionD,
       hasStemEn: !!j.question.stemEn,
       cached,
+      // Mirrors the cascade in src/lib/rag/answer.ts: Flash first only for keyed, un-hinted runs.
+      flashFirst: !!j.question.correctAnswer && !j.regenerationHint,
     });
     return { jobId: j.id, estimate };
   });

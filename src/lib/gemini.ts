@@ -78,6 +78,14 @@ export function toJsonSchema(schema: Schema): Record<string, unknown> {
   return out;
 }
 
+/** Token usage reported by one interaction (thought tokens are billed as output). */
+export type UsageListener = (model: string, usage: Interactions.Usage | undefined) => void;
+let usageListener: UsageListener | null = null;
+/** Observe token usage of every generation call (used by eval/cost scripts). Pass null to stop. */
+export function setUsageListener(fn: UsageListener | null): void {
+  usageListener = fn;
+}
+
 async function interact(
   model: string,
   systemInstruction: string,
@@ -96,6 +104,7 @@ async function interact(
       ? { response_format: { type: "text", mime_type: "application/json", schema: toJsonSchema(opts.schema) } }
       : {}),
   });
+  usageListener?.(model, interaction.usage);
   if (interaction.status !== "completed") {
     throw new Error(`${model} interaction ${interaction.status}`);
   }

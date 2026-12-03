@@ -23,6 +23,7 @@ export default async function CandidatesPage() {
           optionB: true,
           optionC: true,
           optionD: true,
+          correctAnswer: true,
           chapter: { select: { number: true, title: true } },
           geminiAnswer: {
             select: {
@@ -47,6 +48,7 @@ export default async function CandidatesPage() {
     source: c.question.source,
     chapterNumber: c.question.chapter.number,
     chapterTitle: c.question.chapter.title,
+    officialKey: c.question.correctAnswer,
     options: [
       { key: "A", text: c.question.optionA },
       { key: "B", text: c.question.optionB },

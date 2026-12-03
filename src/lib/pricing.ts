@@ -9,8 +9,10 @@
  *   2. Translate stem → English         — flash model (skipped when stemEn exists)
  *   3. Embed English query             — embedding model
  *   4. Flash judge rerank              — flash model (PER_QUERY_K candidates × ~800 chars)
- *   5. Primary generation              — pro model (TOP_K_GEN diversified chunks × AVG_CHUNK_CHARS)
- *   6. Insufficient-evidence retry     — re-rerank + pro model on a wider, diversified set (rare)
+ *   5. Primary generation              — flash model when the question has a key and no hint
+ *                                        (v5 cascade), else pro (TOP_K_GEN chunks × AVG_CHUNK_CHARS)
+ *   6. Escalation                      — pro fallback when Flash misses the key, plus the
+ *                                        insufficient-evidence retry on a wider set (rare)
  *
  * Accuracy: ±25% due to Hebrew tokenisation heuristic and variable chunk sizes.
  */
@@ -21,7 +23,16 @@ export const RETRY_TOP_K_GEN = 18;
 export const PER_QUERY_K = 30;
 export const RERANK_CHUNK_CHARS = 800;  // truncation applied in rerank.ts
 export const AVG_CHUNK_CHARS = 1800;    // CHUNK_SIZE from scripts/lib/pdf-extract.ts
-export const SYSTEM_PROMPT_TOKENS = 300; // rough estimate of system prompt token count
+export const SYSTEM_PROMPT_TOKENS = 2500; // Hebrew rules + schema spec (measured input ≈ 9–11k tokens total)
+// Output incl. thinking tokens, averaged over the 20-question Flash/Pro test (Dec 2026).
+export const FLASH_GEN_OUTPUT_TOKENS = 9400;
+export const PRO_GEN_OUTPUT_TOKENS = 6800;
+
+/** Share of Flash-first runs that fall back to Pro (Flash missed the key / no evidence). */
+export const PRO_FALLBACK_PROB =
+  typeof process !== "undefined"
+    ? parseFloat(process.env.COST_PRO_FALLBACK_PROB ?? "0.15")
+    : 0.15;
 
 /** Default insufficient-evidence retry probability — override via COST_ESCALATION_PROB env var. */
 export const ESCALATION_PROB =
@@ -146,6 +157,8 @@ export function estimateJobCost(opts: {
   cached: boolean;
   /** Override escalation probability (0–1). Defaults to ESCALATION_PROB. */
   escalationProb?: number;
+  /** v5 cascade applies (question has an official key and no admin hint). */
+  flashFirst?: boolean;
 }): JobCostEstimate {
   if (opts.cached) {
     return { totalUsd: 0, cached: true, byStage: { ...ZERO_STAGES } };
@@ -181,24 +194,28 @@ export function estimateJobCost(opts: {
   const rerankOutputTokens = Math.ceil((PER_QUERY_K * 12) / 4); // JSON scores array
   const rerank = tokenCost(FLASH_MODEL, rerankInputTokens, rerankOutputTokens);
 
-  // 5. Primary generation (Pro)
+  // 5. Primary generation
   //    Input: system prompt + question + TOP_K_GEN diversified chunks (English textbook, ~4 ch/tok)
-  //    Output: structured JSON answer in Hebrew, ~700 tokens
+  //    Output: answer JSON + thinking tokens (billed as output), measured per model.
+  //    flashFirst (v5 cascade): Flash answers; Pro runs only when Flash misses the key.
   const primaryGenInput =
     SYSTEM_PROMPT_TOKENS + qTokens + Math.ceil((TOP_K_GEN * AVG_CHUNK_CHARS) / 4);
-  const primaryGenOutput = 700;
-  const primaryGen = tokenCost(PRO_MODEL, primaryGenInput, primaryGenOutput);
+  const proGen = tokenCost(PRO_MODEL, primaryGenInput, PRO_GEN_OUTPUT_TOKENS);
+  const primaryGen = opts.flashFirst
+    ? tokenCost(FLASH_MODEL, primaryGenInput, FLASH_GEN_OUTPUT_TOKENS)
+    : proGen;
 
-  // 6. Insufficient-evidence retry (probabilistic)
-  //    Re-retrieve + re-rerank with a slightly wider window, then another Pro generation.
+  // 6. Escalation (probabilistic): Pro fallback when Flash misses the key, plus the
+  //    insufficient-evidence retry (re-rerank + Pro on a wider, diversified set).
   const escRerankInputTokens =
     qTokens + Math.ceil(((PER_QUERY_K + 10) * RERANK_CHUNK_CHARS) / 4);
   const retryGenInput =
     SYSTEM_PROMPT_TOKENS + qTokens + Math.ceil((RETRY_TOP_K_GEN * AVG_CHUNK_CHARS) / 4);
   const escalationFull =
     tokenCost(FLASH_MODEL, escRerankInputTokens, rerankOutputTokens) + // re-rerank
-    tokenCost(PRO_MODEL, retryGenInput, primaryGenOutput); // pro generation again
-  const escalation = ep * escalationFull;
+    tokenCost(PRO_MODEL, retryGenInput, PRO_GEN_OUTPUT_TOKENS); // pro generation again
+  const escalation =
+    (opts.flashFirst ? PRO_FALLBACK_PROB * proGen : 0) + ep * escalationFull;
 
   const byStage: StageBreakdown = {
     embedHe,

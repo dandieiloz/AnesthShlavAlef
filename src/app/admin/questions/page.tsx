@@ -91,9 +91,8 @@ export default async function AdminQuestionsPage({
   else if (sp.insufficient === "no") answerIs.insufficientEvidence = false;
   if (sp.hint === "yes") answerIs.generationHint = { not: null };
   else if (sp.hint === "no") answerIs.generationHint = null;
-  if (sp.algoVersion === "1") answerIs.algorithmVersion = 1;
-  else if (sp.algoVersion === "2") answerIs.algorithmVersion = 2;
-  else if (sp.algoVersion === "3") answerIs.algorithmVersion = 3;
+  const algoVersion = Number(sp.algoVersion);
+  if (Number.isInteger(algoVersion) && algoVersion > 0) answerIs.algorithmVersion = algoVersion;
   const hasAnswerFilter = Object.keys(answerIs).length > 0;
 
   if (sp.hasExplanation === "no") {

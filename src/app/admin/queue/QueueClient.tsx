@@ -4,17 +4,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { JobStatus, JobKind } from "@prisma/client";
 import {
-  runJobAction,
   cancelJobsAction,
   retryJobsAction,
   cleanupDoneJobsAction,
   enqueueInitialJobAction,
+  enqueueInitialBatchAction,
   enqueueRegenerationAction,
   enqueueRegenerationBatchAction,
   estimateJobsCostAction,
   type RunJobResult,
   type CostEstimateResult,
 } from "./actions";
+import {
+  useMultiSelect,
+  shiftOf,
+  QuickSelectBar,
+  groupItems,
+  sourceChapterGroupings,
+} from "./QuickSelect";
 
 export type QueueJobRow = {
   id: number;
@@ -82,6 +89,36 @@ function formatDuration(ms: number): string {
   return s > 0 ? `${m}:${String(s).padStart(2, "0")} דק'` : `${m} דק'`;
 }
 
+/** How many jobs run at once by default, and the choices offered. */
+const DEFAULT_CONCURRENCY = 4;
+const CONCURRENCY_OPTIONS = [1, 2, 4, 6, 8];
+
+/**
+ * Run one job through the API route. Server Actions called from the client
+ * execute one at a time, so parallel runs go through fetch instead.
+ */
+async function runJobViaApi(jobId: number): Promise<RunJobResult> {
+  try {
+    const res = await fetch("/api/admin/queue/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      return { ok: false, jobId, status: "FAILED", error: body?.error ?? `HTTP ${res.status}` };
+    }
+    return (await res.json()) as RunJobResult;
+  } catch (e) {
+    return { ok: false, jobId, status: "FAILED", error: `שגיאת רשת: ${(e as Error).message}` };
+  }
+}
+
+const getJobId = (r: QueueJobRow) => r.id;
+const getQId = (q: { id: number }) => q.id;
+const isJobSelectable = (r: QueueJobRow) =>
+  r.status === "PENDING" || r.status === "FAILED" || r.status === "CANCELLED";
+
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export function QueueClient({
@@ -99,9 +136,15 @@ export function QueueClient({
   const [lowQuality, setLowQuality] = useState<LowQualityQuestion[]>(initialLowQuality);
   const [hintModalQ, setHintModalQ] = useState<LowQualityQuestion | null>(null);
   const [hintText, setHintText] = useState("");
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const jobSel = useMultiSelect(rows, getJobId, isJobSelectable);
+  const { selected, setSelected } = jobSel;
+  const unansweredSel = useMultiSelect(unanswered, getQId);
+  const lowSel = useMultiSelect(lowQuality, getQId);
   const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<{ current: number; total: number; inFlight: number } | null>(null);
+  // Mirror of `progress` for the countdown interval (avoids a stale closure).
+  const progressRef = useRef<{ current: number; total: number; inFlight: number } | null>(null);
+  const [concurrency, setConcurrency] = useState(DEFAULT_CONCURRENCY);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [regenPending, setRegenPending] = useState(0);
   const stopRef = useRef(false);
@@ -115,7 +158,6 @@ export function QueueClient({
 
   // ── Time tracking (in-progress countdown) ────────────────────────────────
   const [timeRemaining, setTimeRemaining] = useState<string | null>(null);
-  const jobStartedAtRef = useRef<number | null>(null);  // timestamp before each job
   const jobTimingsRef = useRef<number[]>([]);           // ms per completed job (rolling)
 
   // ── Derived ──────────────────────────────────────────────────────────────
@@ -164,15 +206,17 @@ export function QueueClient({
       return;
     }
     const id = setInterval(() => {
-      if (!progress) return;
-      const remaining = progress.total - progress.current;
+      const p = progressRef.current;
+      if (!p) return;
+      const remaining = p.total - p.current;
       if (remaining <= 0) { setTimeRemaining(null); return; }
       // Prefer rolling average of actual timings; fall back to server estimate.
       const avgMs =
         jobTimingsRef.current.length > 0
           ? jobTimingsRef.current.reduce((a, b) => a + b, 0) / jobTimingsRef.current.length
           : (estimate?.avgLatencyMs ?? 30_000);
-      setTimeRemaining(formatDuration(remaining * avgMs));
+      // Jobs run `concurrency` at a time.
+      setTimeRemaining(formatDuration((remaining * avgMs) / Math.min(concurrency, remaining)));
     }, 1_000);
     return () => clearInterval(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,22 +237,19 @@ export function QueueClient({
 
   // ── Selection ─────────────────────────────────────────────────────────────
 
-  function toggleAll() {
-    const runnableIds = rows
-      .filter((r) => r.status === "PENDING" || r.status === "FAILED")
-      .map((r) => r.id);
-    const allSelected = runnableIds.every((id) => selected.has(id));
-    setSelected(allSelected ? new Set() : new Set(runnableIds));
-  }
-
-  function toggleOne(id: number) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
+  const jobGroupings = useMemo(() => {
+    const sel = rows.filter(isJobSelectable);
+    return [
+      ...sourceChapterGroupings(sel, getJobId),
+      { label: "סטטוס", groups: groupItems(sel, getJobId, (r) => r.status, (r) => STATUS_LABEL[r.status]) },
+      { label: "סוג", groups: groupItems(sel, getJobId, (r) => r.kind, (r) => KIND_LABEL[r.kind]) },
+    ];
+  }, [rows]);
+  const selectableJobIds = useMemo(() => rows.filter(isJobSelectable).map((r) => r.id), [rows]);
+  const unansweredGroupings = useMemo(() => sourceChapterGroupings(unanswered, getQId), [unanswered]);
+  const lowGroupings = useMemo(() => sourceChapterGroupings(lowQuality, getQId), [lowQuality]);
+  const unansweredSelCount = unanswered.filter((q) => unansweredSel.selected.has(q.id)).length;
+  const lowSelCount = lowQuality.filter((q) => lowSel.selected.has(q.id)).length;
 
   // ── Run loop ─────────────────────────────────────────────────────────────
 
@@ -223,56 +264,80 @@ export function QueueClient({
 
     const queue = runnable.map((r) => r.id);
     const queueKinds = new Map(runnable.map((r) => [r.id, r.kind]));
+    const total = queue.length;
+    const workers = Math.min(concurrency, total);
+    let next = 0;
+    let finished = 0;
+    let inFlight = 0;
     let doneCount = 0;
     let regenDone = 0;
     let failCount = 0;
 
-    for (let i = 0; i < queue.length; i++) {
-      if (stopRef.current) {
-        setStatusMsg(`עצר לאחר ${i} / ${queue.length} משימות`);
-        break;
-      }
-      const jobId = queue[i];
-      setProgress({ current: i + 1, total: queue.length });
-      updateRow(jobId, { status: "PROCESSING" });
-      jobStartedAtRef.current = Date.now();
+    const publishProgress = () => {
+      const p = { current: finished, total, inFlight };
+      progressRef.current = p;
+      setProgress(p);
+    };
+    publishProgress();
 
-      const result: RunJobResult = await runJobAction(jobId);
-      const elapsed = Date.now() - (jobStartedAtRef.current ?? Date.now());
-
-      if (result.ok) {
-        doneCount++;
-        if (queueKinds.get(jobId) === "REGENERATE") regenDone++;
-        jobTimingsRef.current.push(elapsed);
-        updateRow(jobId, { status: "DONE", finishedAt: new Date().toISOString() });
-      } else if (result.status === "FAILED") {
-        failCount++;
-        jobTimingsRef.current.push(elapsed);
-        updateRow(jobId, {
-          status: "FAILED",
-          lastError: result.error ?? "שגיאה לא ידועה",
-          finishedAt: new Date().toISOString(),
-        });
-      } else {
-        // NOT_CLAIMABLE — already claimed by another admin (no timing recorded)
+    // Worker pool: each worker pulls the next job until the queue is empty or
+    // Stop is pressed (jobs already running are allowed to finish).
+    async function worker() {
+      while (!stopRef.current && next < total) {
+        const jobId = queue[next++];
+        inFlight++;
+        publishProgress();
         updateRow(jobId, { status: "PROCESSING" });
-        setStatusMsg(`משימה ${jobId} כבר בעיבוד על-ידי מישהו אחר`);
+        const startedAt = Date.now();
+
+        const result = await runJobViaApi(jobId);
+        const elapsed = Date.now() - startedAt;
+        inFlight--;
+        finished++;
+
+        if (result.ok) {
+          doneCount++;
+          if (result.staged) regenDone++;
+          jobTimingsRef.current.push(elapsed);
+          updateRow(jobId, {
+            status: "DONE",
+            finishedAt: new Date().toISOString(),
+            // An initial answer that disagreed with the key was staged as a candidate.
+            ...(result.staged && queueKinds.get(jobId) === "INITIAL" ? { kind: "REGENERATE" as const } : {}),
+          });
+        } else if (result.status === "FAILED") {
+          failCount++;
+          jobTimingsRef.current.push(elapsed);
+          updateRow(jobId, {
+            status: "FAILED",
+            lastError: result.error ?? "שגיאה לא ידועה",
+            finishedAt: new Date().toISOString(),
+          });
+        } else {
+          // NOT_CLAIMABLE — already claimed by another admin (no timing recorded)
+          updateRow(jobId, { status: "PROCESSING" });
+          setStatusMsg(`משימה ${jobId} כבר בעיבוד על-ידי מישהו אחר`);
+        }
+        publishProgress();
       }
     }
+    await Promise.all(Array.from({ length: workers }, worker));
 
     setRunning(false);
     setProgress(null);
-    if (!stopRef.current) {
-      const regenSuffix =
-        regenDone > 0 ? ` · ${regenDone} מועמדי חילול ממתינים לאישור` : "";
-      setStatusMsg(
-        `סיים: ${doneCount} הושלמו${failCount > 0 ? `, ${failCount} נכשלו` : ""}${regenSuffix}`
-      );
-      setRegenPending(regenDone);
-    }
+    progressRef.current = null;
+    const regenSuffix =
+      regenDone > 0 ? ` · ${regenDone} מועמדי חילול ממתינים לאישור` : "";
+    const failSuffix = failCount > 0 ? `, ${failCount} נכשלו` : "";
+    setStatusMsg(
+      stopRef.current
+        ? `עצר: ${doneCount} הושלמו${failSuffix} מתוך ${total}${regenSuffix}`
+        : `סיים: ${doneCount} הושלמו${failSuffix}${regenSuffix}`
+    );
+    setRegenPending(regenDone);
     // Refresh server data so stats bar / filter counts update
     router.refresh();
-  }, [runnable, router]);
+  }, [runnable, router, concurrency]);
 
   const handleStop = useCallback(() => {
     stopRef.current = true;
@@ -305,7 +370,7 @@ export function QueueClient({
       });
       router.refresh();
     });
-  }, [cancellable, router]);
+  }, [cancellable, router, setSelected]);
 
   // ── Retry selected ────────────────────────────────────────────────────────
 
@@ -351,14 +416,27 @@ export function QueueClient({
   const handleEnqueueAll = useCallback(() => {
     startTransition(async () => {
       const ids = unanswered.map((q) => q.id);
-      // Sequential to avoid constraint violations; fast enough for typical counts
-      for (const questionId of ids) {
-        await enqueueInitialJobAction(questionId);
-      }
+      await enqueueInitialBatchAction(ids);
       setUnanswered([]);
+      unansweredSel.clear();
       router.refresh();
     });
-  }, [unanswered, router]);
+  }, [unanswered, router, unansweredSel]);
+
+  const handleEnqueueSelected = useCallback(() => {
+    const ids = unanswered.filter((q) => unansweredSel.selected.has(q.id)).map((q) => q.id);
+    if (ids.length === 0) return;
+    startTransition(async () => {
+      const result = await enqueueInitialBatchAction(ids);
+      const done = new Set(ids);
+      setUnanswered((prev) => prev.filter((q) => !done.has(q.id)));
+      unansweredSel.setMany(ids, false);
+      setStatusMsg(
+        `הוספו ${result.enqueued} שאלות לתור${result.skipped > 0 ? ` (${result.skipped} דולגו — כבר בתור)` : ""}`,
+      );
+      router.refresh();
+    });
+  }, [unanswered, unansweredSel, router]);
 
   // ── Regenerate one low-quality question ───────────────────────────
 
@@ -400,6 +478,7 @@ export function QueueClient({
       const ids = lowQuality.map((q) => q.id);
       const result = await enqueueRegenerationBatchAction(ids);
       setLowQuality([]);
+      lowSel.clear();
       setStatusMsg(
         result.skipped > 0
           ? `הוספו ${result.enqueued} משימות חילול מחדש (${result.skipped} דולגו — כבר בתור)`
@@ -407,7 +486,24 @@ export function QueueClient({
       );
       router.refresh();
     });
-  }, [lowQuality, router]);
+  }, [lowQuality, router, lowSel]);
+
+  const handleRegenerateSelected = useCallback(() => {
+    const ids = lowQuality.filter((q) => lowSel.selected.has(q.id)).map((q) => q.id);
+    if (ids.length === 0) return;
+    startTransition(async () => {
+      const result = await enqueueRegenerationBatchAction(ids);
+      const done = new Set(ids);
+      setLowQuality((prev) => prev.filter((q) => !done.has(q.id)));
+      lowSel.setMany(ids, false);
+      setStatusMsg(
+        result.skipped > 0
+          ? `הוספו ${result.enqueued} משימות חילול מחדש (${result.skipped} דולגו — כבר בתור)`
+          : `הוספו ${result.enqueued} משימות חילול מחדש`,
+      );
+      router.refresh();
+    });
+  }, [lowQuality, lowSel, router]);
 
   // ─── Render ───────────────────────────────────────────────────────────────
 
@@ -420,17 +516,35 @@ export function QueueClient({
             <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
               {unanswered.length} שאלות ללא הסבר וללא משימה פתוחה
             </p>
-            <button
-              onClick={handleEnqueueAll}
-              className="rounded bg-orange-600 px-3 py-1.5 text-sm text-white hover:bg-orange-700"
-            >
-              הוסף הכל לתור ({unanswered.length})
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {unansweredSelCount > 0 && (
+                <button
+                  onClick={handleEnqueueSelected}
+                  className="rounded bg-orange-600 px-3 py-1.5 text-sm text-white hover:bg-orange-700"
+                >
+                  הוסף נבחרות לתור ({unansweredSelCount})
+                </button>
+              )}
+              <button
+                onClick={handleEnqueueAll}
+                className="rounded border border-orange-600 px-3 py-1.5 text-sm text-orange-700 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-900/30"
+              >
+                הוסף הכל לתור ({unanswered.length})
+              </button>
+            </div>
           </div>
-          <div className="rounded border overflow-x-auto bg-white dark:bg-background">
+          <QuickSelectBar
+            groupings={unansweredGroupings}
+            selected={unansweredSel.selected}
+            allIds={unanswered.map((q) => q.id)}
+            onSetMany={unansweredSel.setMany}
+            onClear={unansweredSel.clear}
+          />
+          <div className="rounded border overflow-x-auto bg-white dark:bg-background max-h-[32rem] overflow-y-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-muted/50">
+                  <th className="w-10 px-3 py-2" />
                   <th className="px-3 py-2 text-right font-medium">שאלה</th>
                   <th className="w-20 px-3 py-2 text-center font-medium">פרק</th>
                   <th className="w-28 px-3 py-2 text-center font-medium">פעולה</th>
@@ -438,7 +552,17 @@ export function QueueClient({
               </thead>
               <tbody>
                 {unanswered.map((q) => (
-                  <tr key={q.id} className="border-b last:border-0 hover:bg-muted/30">
+                  <tr
+                    key={q.id}
+                    className={`border-b last:border-0 ${unansweredSel.selected.has(q.id) ? "bg-primary/5" : "hover:bg-muted/30"}`}
+                  >
+                    <td className="px-3 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        checked={unansweredSel.selected.has(q.id)}
+                        onChange={(e) => unansweredSel.toggle(q.id, shiftOf(e))}
+                      />
+                    </td>
                     <td className="px-3 py-2 max-w-xs">
                       <Link
                         href={`/history/${q.id}`}
@@ -477,20 +601,38 @@ export function QueueClient({
             <p className="text-sm font-medium text-rose-800 dark:text-rose-300">
               {lowQuality.length} שאלות עם תשובה באיכות נמוכה (ללא משימה פתוחה)
             </p>
-            <button
-              onClick={handleRegenerateAll}
-              className="rounded bg-rose-600 px-3 py-1.5 text-sm text-white hover:bg-rose-700"
-            >
-              חולל מחדש הכל ({lowQuality.length})
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {lowSelCount > 0 && (
+                <button
+                  onClick={handleRegenerateSelected}
+                  className="rounded bg-rose-600 px-3 py-1.5 text-sm text-white hover:bg-rose-700"
+                >
+                  חולל מחדש נבחרות ({lowSelCount})
+                </button>
+              )}
+              <button
+                onClick={handleRegenerateAll}
+                className="rounded border border-rose-600 px-3 py-1.5 text-sm text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/30"
+              >
+                חולל מחדש הכל ({lowQuality.length})
+              </button>
+            </div>
           </div>
           <p className="text-xs text-rose-700/80 dark:text-rose-300/80">
             תשובות עם ביטחון נמוך מ־70%, סומנו Escalated, או שהמודל הצהיר על ראיות חסרות.
           </p>
-          <div className="rounded border overflow-x-auto bg-white dark:bg-background">
+          <QuickSelectBar
+            groupings={lowGroupings}
+            selected={lowSel.selected}
+            allIds={lowQuality.map((q) => q.id)}
+            onSetMany={lowSel.setMany}
+            onClear={lowSel.clear}
+          />
+          <div className="rounded border overflow-x-auto bg-white dark:bg-background max-h-[32rem] overflow-y-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-muted/50">
+                  <th className="w-10 px-3 py-2" />
                   <th className="px-3 py-2 text-right font-medium">שאלה</th>
                   <th className="w-20 px-3 py-2 text-center font-medium">פרק</th>
                   <th className="w-44 px-3 py-2 text-center font-medium">סיבה</th>
@@ -501,7 +643,17 @@ export function QueueClient({
                 {lowQuality.map((q) => {
                   const pct = q.confidence === null ? null : Math.round(q.confidence * 100);
                   return (
-                    <tr key={q.id} className="border-b last:border-0 hover:bg-muted/30">
+                    <tr
+                      key={q.id}
+                      className={`border-b last:border-0 ${lowSel.selected.has(q.id) ? "bg-primary/5" : "hover:bg-muted/30"}`}
+                    >
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={lowSel.selected.has(q.id)}
+                          onChange={(e) => lowSel.toggle(q.id, shiftOf(e))}
+                        />
+                      </td>
                       <td className="px-3 py-2 max-w-xs">
                         <Link
                           href={`/history/${q.id}`}
@@ -599,9 +751,9 @@ export function QueueClient({
                 <span className="font-mono">${estimate.byStage.embedEn.toFixed(5)}</span>
                 <span>דירוג מחדש (Flash):</span>
                 <span className="font-mono">${estimate.byStage.rerank.toFixed(5)}</span>
-                <span>חילול עיקרי (Pro):</span>
+                <span>חילול עיקרי (Flash / Pro):</span>
                 <span className="font-mono">${estimate.byStage.primaryGen.toFixed(5)}</span>
-                <span>ניסיון חוזר (~{estimate.escalationPct}% Pro):</span>
+                <span>מעבר ל-Pro + ניסיון חוזר:</span>
                 <span className="font-mono">${estimate.byStage.escalation.toFixed(5)}</span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground opacity-70">
@@ -651,9 +803,24 @@ export function QueueClient({
             onClick={handleStop}
             className="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700"
           >
-            ■ עצור לאחר המשימה הנוכחית
+            ■ עצור (משימות שבעיבוד יסתיימו)
           </button>
         )}
+
+        <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          במקביל:
+          <select
+            value={concurrency}
+            onChange={(e) => setConcurrency(Number(e.target.value))}
+            disabled={running}
+            className="rounded border bg-background p-1 text-sm text-foreground disabled:opacity-50"
+            aria-label="מספר משימות שרצות במקביל"
+          >
+            {CONCURRENCY_OPTIONS.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </label>
 
         {retryable.length > 0 && (
           <button
@@ -696,7 +863,10 @@ export function QueueClient({
       {progress && (
         <div className="rounded border border-yellow-300 dark:border-yellow-700 bg-yellow-50 dark:bg-yellow-950/30 px-4 py-2 text-sm text-yellow-800 dark:text-yellow-300">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>מעבד {progress.current} / {progress.total} משימות…</span>
+            <span>
+              הושלמו {progress.current} / {progress.total} משימות
+              {progress.inFlight > 0 && ` · ${progress.inFlight} בעיבוד במקביל`}…
+            </span>
             {timeRemaining && (
               <span className="text-xs opacity-80">זמן משוער שנותר: ~{timeRemaining}</span>
             )}
@@ -725,6 +895,17 @@ export function QueueClient({
         </div>
       )}
 
+      {/* Quick select for jobs */}
+      {selectableJobIds.length > 0 && (
+        <QuickSelectBar
+          groupings={jobGroupings}
+          selected={selected}
+          allIds={selectableJobIds}
+          onSetMany={jobSel.setMany}
+          onClear={jobSel.clear}
+        />
+      )}
+
       {/* Table */}
       {rows.length === 0 ? (
         <div className="rounded border bg-card p-8 text-center text-muted-foreground">
@@ -739,12 +920,12 @@ export function QueueClient({
                   <input
                     type="checkbox"
                     title="בחר הכל"
-                    onChange={toggleAll}
+                    onChange={() => {
+                      const allOn = selectableJobIds.every((id) => selected.has(id));
+                      jobSel.setMany(selectableJobIds, !allOn);
+                    }}
                     checked={
-                      rows
-                        .filter((r) => r.status === "PENDING" || r.status === "FAILED")
-                        .every((r) => selected.has(r.id)) &&
-                      rows.some((r) => r.status === "PENDING" || r.status === "FAILED")
+                      selectableJobIds.length > 0 && selectableJobIds.every((id) => selected.has(id))
                     }
                   />
                 </th>
@@ -766,11 +947,11 @@ export function QueueClient({
                   }`}
                 >
                   <td className="px-3 py-2 text-center">
-                    {(row.status === "PENDING" || row.status === "FAILED") && (
+                    {isJobSelectable(row) && (
                       <input
                         type="checkbox"
                         checked={selected.has(row.id)}
-                        onChange={() => toggleOne(row.id)}
+                        onChange={(e) => jobSel.toggle(row.id, shiftOf(e))}
                       />
                     )}
                   </td>

@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { GEN_MODEL, fetchImageInput, generateJson, type ImageInput, type ThinkingLevel } from "@/lib/gemini";
+import { FLASH_MODEL, GEN_MODEL, fetchImageInput, generateJson, type ImageInput, type ThinkingLevel } from "@/lib/gemini";
 import { Type } from "@google/genai";
 import type { Choice, Prisma } from "@prisma/client";
 import { retrieveCandidates } from "./retrieve";
@@ -17,7 +17,11 @@ import type { CachedAnswerPayload, EvidenceCitation, RetrievedChunk, StructuredA
 //   v3 = options-aware reranker (stem+options judge, wider window, multi-choice rubric)
 //   v4 = Gemini 3 tuning on the Interactions API (no sampling params, thinking_level high,
 //        question image sent, explicit depth/citation requirements)
-export const CURRENT_ALGORITHM_VERSION = 4;
+//   v5 = Flash-first cascade: Flash answers; kept only when it matches the official
+//        key, otherwise Pro answers on the same chunks. Pro-only for hints / unkeyed questions.
+//        An initial answer that still disagrees with the key is staged as a candidate
+//        (/admin/candidates) instead of going live.
+export const CURRENT_ALGORITHM_VERSION = 5;
 
 // v2 system prompt: literal-evidence priority rules are HOISTED to the top
 // of the system instruction (before the role description) so the model
@@ -372,10 +376,22 @@ export async function generateExplanationForQuestionV2(
   });
   // Skip cache when an admin hint is in play (hint changes expected output)
   // and when running in candidate mode (admin wants a fresh attempt).
-  const cached =
+  // Official key (+ admin-accepted alternatives), used to verify generated answers.
+  const keyAnswers = question.correctAnswer
+    ? new Set<Choice>([question.correctAnswer, ...question.acceptedAnswers])
+    : null;
+  const cachedRow =
     hint || mode === "candidate"
       ? null
       : await db.questionQueryCache.findUnique({ where: { questionHash: hash } });
+  // A cached answer that disagrees with the key is not reused: generate fresh
+  // so the result goes through the same verification as a new answer.
+  const cached =
+    cachedRow &&
+    (!keyAnswers ||
+      keyAnswers.has((cachedRow.payload as unknown as CachedAnswerPayload).structured.correctAnswer))
+      ? cachedRow
+      : null;
   if (cached) {
     const payload = cached.payload as unknown as CachedAnswerPayload;
     await db.questionQueryCache.update({
@@ -449,12 +465,42 @@ export async function generateExplanationForQuestionV2(
   const rerankedPool = await rerankWithFlashJudge(rerankQuery, candidates, RERANK_POOL);
   let finalChunks = pickDiverseTopN(rerankedPool, TOP_K_GEN, MAX_CHUNKS_PER_CHAPTER);
 
-  // 5) Generate with Pro directly (no Flash pass-1) -----------------------
-  const usedModel = GEN_MODEL;
-  let structured = await runGenerationPass(GEN_MODEL, finalChunks, question, hint);
+  // 5) Flash-first cascade --------------------------------------------------
+  //    Flash answers first. Its answer is kept only when it matches the
+  //    official key (or an admin-accepted alternative) and it found evidence:
+  //    a blind model agreeing with the key is the verification. Otherwise Pro
+  //    answers on the same chunks. Hinted regenerations and questions without
+  //    a key go straight to Pro (nothing to verify Flash against).
+  //    On a 20-question test Flash matched Pro's answer on 19/20 at ~1/3 of
+  //    the generation cost (scripts/compare-flash-pro.ts).
+  let usedModel = GEN_MODEL;
+  let structured: StructuredAnswer | null = null;
+  if (!hint && keyAnswers) {
+    try {
+      const flash = await runGenerationPass(FLASH_MODEL, finalChunks, question);
+      if (!flash.insufficientEvidence && keyAnswers.has(flash.correctAnswer)) {
+        structured = flash;
+        usedModel = FLASH_MODEL;
+      } else {
+        console.info(
+          `[rag.answer] Q${questionId}: Flash ${
+            flash.insufficientEvidence
+              ? "found insufficient evidence"
+              : `answered ${flash.correctAnswer}, key ${[...keyAnswers].join("/")}`
+          }; escalating to Pro`,
+        );
+      }
+    } catch (e) {
+      console.warn(`[rag.answer] Q${questionId}: Flash pass failed, escalating to Pro: ${(e as Error).message}`);
+    }
+  }
+  if (!structured) {
+    structured = await runGenerationPass(GEN_MODEL, finalChunks, question, hint);
+  }
   let escalated = false;
 
   // 6) Last-resort retry: Pro reported insufficient evidence on this set.
+  //    (An accepted Flash answer never has insufficientEvidence set.)
   //    Expand retrieval with entity hints from the first pass and try a
   //    wider, still-diversified chunk set.
   if (structured.insufficientEvidence) {
@@ -494,21 +540,32 @@ export async function generateExplanationForQuestionV2(
     primaryChapterId,
   };
 
+  // An initial answer that disagrees with the official key is not published:
+  // it is staged as a candidate (like a regeneration) for an admin to review
+  // in /admin/candidates.
+  const target: "answer" | "candidate" =
+    mode === "answer" && keyAnswers && !keyAnswers.has(structured.correctAnswer) ? "candidate" : mode;
+  if (target !== mode) {
+    console.info(
+      `[rag.answer] Q${questionId}: answer ${structured.correctAnswer} differs from key ${[...keyAnswers!].join("/")}; staged as candidate`,
+    );
+  }
+
   const answer = await persistAnswer({
     questionId,
     payload,
     autoTagged: question.chapterAutoTagged,
     escalated,
-    target: mode,
+    target,
     jobId,
     hint,
   });
 
   // Best-effort cache write (a race here just keeps the earlier entry).
   // Skip when a hint was supplied (hint-specific output) and when staging a
-  // candidate (the admin explicitly wants a fresh attempt; the cache should
-  // continue to mirror the live answer).
-  if (!hint && mode === "answer") {
+  // candidate (the admin explicitly wants a fresh attempt, or the answer
+  // disagrees with the key; the cache should mirror the live answer).
+  if (!hint && target === "answer") {
     await db.questionQueryCache.upsert({
       where: { questionHash: hash },
       create: { questionHash: hash, payload: payload as unknown as Prisma.InputJsonValue },

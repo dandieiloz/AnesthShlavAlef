@@ -30,6 +30,8 @@ export type CandidateRow = {
   source: string | null;
   chapterNumber: number;
   chapterTitle: string;
+  /** The question's official answer key (מפתח), if one is marked. */
+  officialKey: Choice | null;
   options: { key: Choice; text: string }[];
   candidate: AnswerPanel & { model: string };
   current: AnswerPanel | null;
@@ -260,6 +262,18 @@ export function CandidatesClient({ rows }: { rows: CandidateRow[] }) {
                   <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
                     חדש: {r.candidate.correctAnswer} ({formatPct(r.candidate.confidence)})
                   </span>
+                  {r.officialKey && (
+                    <span
+                      className={`rounded px-2 py-0.5 ${
+                        r.officialKey === r.candidate.correctAnswer
+                          ? "bg-muted"
+                          : "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-200"
+                      }`}
+                    >
+                      מפתח: {r.officialKey}
+                      {r.officialKey !== r.candidate.correctAnswer && " · שונה מהמפתח"}
+                    </span>
+                  )}
                   {answerChanged ? (
                     <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
                       תשובה השתנתה
