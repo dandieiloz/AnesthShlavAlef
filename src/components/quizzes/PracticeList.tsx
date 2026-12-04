@@ -282,29 +282,56 @@ function QuizListItem({ q, locale, t, nowMs }: { q: QuizRow; locale: Locale; t: 
   );
 }
 
-/** Large card for the quiz the user should pick up next. Used on Home. */
-export function ContinueQuizCard({ q, locale, title }: { q: QuizRow; locale: Locale; title: string }) {
+/** Compact rows for the user's latest quizzes, each with Continue or Review. Used on Home. */
+export function RecentQuizList({ quizzes, locale, emptyText }: { quizzes: QuizRow[]; locale: Locale; emptyText: string }) {
   const t = getDictionary(locale).quizzes;
   const nowMs = useRelativeNow();
-  const when = relative(q.lastActivityAt ?? q.createdAt, locale, nowMs);
+  if (quizzes.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-5 text-sm text-muted-foreground">{emptyText}</CardContent>
+      </Card>
+    );
+  }
   return (
-    <Card className="h-full border-primary/30 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent">
-      <CardContent className="flex h-full flex-col gap-4 p-5">
-        <div className="space-y-1">
-          <p className="text-xs font-medium text-primary">{title}</p>
-          <div className="flex items-start justify-between gap-3">
-            <Heading q={q} t={t} when={when} large />
-            <Accuracy q={q} t={t} large />
-          </div>
-        </div>
-        <div className="space-y-1.5">
-          <ResultStrip q={q} />
-          <ResultLine q={q} t={t} />
-        </div>
-        <div className="mt-auto flex flex-wrap items-center gap-2">
-          <PrimaryAction q={q} t={t} size="default" />
-          <MistakesAction q={q} t={t} size="default" />
-        </div>
+    <Card>
+      <CardContent className="p-0">
+        <ul className="divide-y">
+          {quizzes.map((q) => {
+            const { title, detail } = quizHeading(q, t);
+            const when = relative(q.lastActivityAt ?? q.createdAt, locale, nowMs);
+            const showAccuracy = q.answered >= MIN_ANSWERS_FOR_ACCURACY;
+            return (
+              <li key={q.id} className="flex items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <p dir="auto" className="truncate text-sm font-semibold" title={q.name}>
+                      {title}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{[detail, when].filter(Boolean).join(" · ")}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <ResultStrip q={q} className="min-w-0 flex-1" />
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {q.isComplete ? (
+                        showAccuracy ? (
+                          <span className={cn("font-semibold", accuracyClass(q.accuracyPct))}>{q.accuracyPct}%</span>
+                        ) : (
+                          `${q.correct}/${q.total}`
+                        )
+                      ) : (
+                        t.answeredOf(q.answered, q.total)
+                      )}
+                    </span>
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  <PrimaryAction q={q} t={t} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       </CardContent>
     </Card>
   );
