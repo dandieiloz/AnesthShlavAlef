@@ -340,7 +340,7 @@ export async function updateQuestionImageAction(formData: FormData) {
 
   const existing = await db.question.findUnique({
     where: { id: questionId },
-    select: { imagePath: true },
+    select: { imagePath: true, imageAlt: true, geminiAnswer: { select: { id: true } } },
   });
   if (!existing) throw new Error("Question not found");
 
@@ -363,10 +363,32 @@ export async function updateQuestionImageAction(formData: FormData) {
       throw new Error(`העלאת התמונה נכשלה: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (existing.imagePath) await deleteQuestionImage(existing.imagePath);
+    // The form echoes the previous alt text back; for a replaced image that
+    // text (possibly the generated description, see rag/answer.ts) describes
+    // the old figure. Drop it so the next generation describes the new one.
+    const altForNewImage = existing.imagePath && imageAlt === existing.imageAlt ? null : imageAlt;
     await db.question.update({
       where: { id: questionId },
-      data: { imageUrl: uploaded.url, imagePath: uploaded.path, imageAlt },
+      // An attached image resolves a missing-image flag.
+      data: { imageUrl: uploaded.url, imagePath: uploaded.path, imageAlt: altForNewImage, missingImage: false },
     });
+    // The live answer was written without this figure: queue a regeneration
+    // (staged as a candidate for review) unless a job is already open.
+    if (existing.geminiAnswer) {
+      const open = await db.answerGenerationJob.findFirst({
+        where: { questionId, status: { in: ["PENDING", "PROCESSING"] } },
+        select: { id: true },
+      });
+      if (!open) {
+        await db.answerGenerationJob.create({
+          data: {
+            questionId,
+            kind: "REGENERATE",
+            regenerationHint: "נוסף/הוחלף איור לשאלה — ענה בהתאם לאיור המצורף.",
+          },
+        });
+      }
+    }
   } else {
     // Just alt-text update
     await db.question.update({

@@ -319,3 +319,59 @@ export async function estimateJobsCostAction(
     avgLatencyMs,
   };
 }
+
+// ─── Questions whose topic is missing from the current Miller edition ────────
+// Flagged by answer generation (Question.notInEdition). The admin either
+// disables the question (hidden from learners) or dismisses the flag (the
+// question stays; e.g. the topic is covered under different wording).
+
+export async function disableNotInEditionAction(questionIds: number[]): Promise<number> {
+  await requireAdmin();
+  if (questionIds.length === 0) return 0;
+  const { count } = await db.question.updateMany({
+    where: { id: { in: questionIds }, notInEdition: true },
+    data: { disabled: true },
+  });
+  revalidatePath("/admin/queue");
+  return count;
+}
+
+export async function dismissNotInEditionAction(questionIds: number[]): Promise<number> {
+  await requireAdmin();
+  if (questionIds.length === 0) return 0;
+  const { count } = await db.question.updateMany({
+    where: { id: { in: questionIds } },
+    data: { notInEdition: false, notInEditionNote: null, notInEditionAt: null },
+  });
+  revalidatePath("/admin/queue");
+  for (const id of questionIds) revalidatePath(`/history/${id}`);
+  return count;
+}
+
+// ─── Questions that refer to a figure they don't have ───────────────────────
+// Flagged by scripts/flag-missing-images.ts and by answer generation
+// (Question.missingImage). Uploading the image on the question page clears the
+// flag; "no image needed" records the admin's call so it is never re-flagged.
+
+export async function markImageNotNeededAction(questionIds: number[]): Promise<number> {
+  await requireAdmin();
+  if (questionIds.length === 0) return 0;
+  const { count } = await db.question.updateMany({
+    where: { id: { in: questionIds } },
+    data: { missingImage: false, imageNotNeeded: true },
+  });
+  revalidatePath("/admin/queue");
+  for (const id of questionIds) revalidatePath(`/history/${id}`);
+  return count;
+}
+
+export async function disableMissingImageAction(questionIds: number[]): Promise<number> {
+  await requireAdmin();
+  if (questionIds.length === 0) return 0;
+  const { count } = await db.question.updateMany({
+    where: { id: { in: questionIds }, missingImage: true },
+    data: { disabled: true },
+  });
+  revalidatePath("/admin/queue");
+  return count;
+}

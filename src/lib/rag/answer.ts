@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { FLASH_MODEL, GEN_MODEL, fetchImageInput, generateJson, type ImageInput, type ThinkingLevel } from "@/lib/gemini";
+import { FLASH_MODEL, GEN_MODEL, fetchImageInput, generateJson, generateText, type ImageInput, type ThinkingLevel } from "@/lib/gemini";
 import { Type } from "@google/genai";
 import type { Choice, Prisma } from "@prisma/client";
 import { retrieveCandidates } from "./retrieve";
@@ -21,7 +21,15 @@ import type { CachedAnswerPayload, EvidenceCitation, RetrievedChunk, StructuredA
 //        key, otherwise Pro answers on the same chunks. Pro-only for hints / unkeyed questions.
 //        An initial answer that still disagrees with the key is staged as a candidate
 //        (/admin/candidates) instead of going live.
-export const CURRENT_ALGORITHM_VERSION = 5;
+//   v6 = image-aware retrieval: a Flash description of the question image (saved to
+//        Question.imageAlt) joins the retrieval + rerank queries; the image is fetched
+//        once per run, and an answer generated without its image (fetch failed) is
+//        flagged escalated with capped confidence and never cached. Old-edition
+//        detection: schema field topicNotCovered; when the final (post-retry) pass
+//        finds no coverage of the topic, Question.notInEdition is set for admin review.
+//        Missing-figure detection: schema field figureMissing; a question that refers to a
+//        figure it doesn't have is flagged Question.missingImage and answered as blind.
+export const CURRENT_ALGORITHM_VERSION = 6;
 
 // v2 system prompt: literal-evidence priority rules are HOISTED to the top
 // of the system instruction (before the role description) so the model
@@ -82,6 +90,8 @@ const SYSTEM_PROMPT = [
   "- explanation: הסבר פיזיולוגי/פרמקולוגי/קליני בעברית. עטוף כל ביטוי מתמטי/נוסחה בתוך תוחמי LaTeX: סימן $ בודד משני הצדדים לנוסחה בתוך משפט (למשל $0.5 \\text{ mL/kg/h}$), או $$ משני הצדדים לנוסחה בשורה נפרדת. לעולם אל תעטוף נוסחה בגרש הפוך (`) — זה הופך אותה לקוד ומונע את הצגתה. זה כולל כל שימוש בפקודות כמו \\Delta, \\times, \\approx, \\dot, \\text, וכן תחתיות/מעריכים (CMRO_2 -> $CMRO_2$). אל תכתוב פקודות LaTeX ללא תוחמים. צטט את הראיות בתוך הטקסט באמצעות סוגריים מרובעים עם מספר האינדקס של הראיה ב-evidence (החל מ-1), למשל [1], [2], [1][3]. שים את הסמן בסוף המשפט/הטענה שהראיה תומכת בו, ולא בתחילתו. כל ראיה ב-evidence חייבת להופיע לפחות פעם אחת כסמן ב-explanation או ב-whyOthersWrong; אם ראיה לא נדרשת — אל תכלול אותה ב-evidence מלכתחילה.",
   "- whyOthersWrong: אובייקט עם A/B/C/D — הסבר ספציפי מדוע כל אפשרות שגויה (לאפשרות הנכונה כתוב מחרוזת ריקה). אותה מוסכמת ציטוט כמו ב-explanation: סמני [N] בסוף המשפט שהראיה תומכת בו.",
   "- insufficientEvidence: boolean. true רק אם באמת אין במקור מידע שמכריע.",
+  "- topicNotCovered: boolean. true רק אם הנושא של השאלה עצמו (התרופה/הטכניקה/הסיווג/ההנחיה שעליה היא שואלת) אינו מופיע באף אחד מהקטעים — לא כשחסר רק פרט, ערך או ניסוח. שאלות נכתבו גם למהדורות קודמות של Miller, ונושאים מסוימים הוסרו או שונו במהדורה הנוכחית. כש-topicNotCovered=true: גם insufficientEvidence=true, evidence ריק, וה-explanation נפתח במשפט 'נושא השאלה לא נמצא במהדורה הנוכחית של Miller — ייתכן שהשאלה נכתבה למהדורה קודמת.' ואחריו מה בדיוק חיפשת ולא מצאת, ומה כן מופיע בקטעים בנושא קרוב (אם יש). אל תשלים את החסר מידע חיצוני.",
+  "- figureMissing: boolean. true רק אם השאלה מפנה לאיור/גרף/תרשים/תמונה/אק\"ג/עקומה מסוימים ('בתרשים', 'עקומה C', 'האזור המסומן', 'התמונה המצורפת') ולא צורפה להודעה תמונה, כך שלא ניתן לענות בלעדיה. אם צורפה תמונה, או שהשאלה רק מזכירה בדיקה הדמייתית כנושא — false. כש-figureMissing=true, ה-explanation נפתח במשפט 'האיור שהשאלה מתייחסת אליו חסר — התשובה משוערת.'",
   "",
   "*** דרישות עומק — התשובה משמשת ללמידה לבחינת שלב א', לא רק לסימון התשובה ***",
   "- evidence: 3–6 ראיות כשהמקור מאפשר. כלול ראיה שמכריעה את התשובה הנכונה, וגם ראיות שמפריכות את המסיחים המרכזיים. אל תסתפק בציטוט יחיד כשיש בקטעים מידע רלוונטי נוסף.",
@@ -123,6 +133,8 @@ const RESPONSE_SCHEMA = {
       required: ["A", "B", "C", "D"],
     },
     insufficientEvidence: { type: Type.BOOLEAN },
+    topicNotCovered: { type: Type.BOOLEAN },
+    figureMissing: { type: Type.BOOLEAN },
   },
   required: [
     "translation",
@@ -132,6 +144,8 @@ const RESPONSE_SCHEMA = {
     "explanation",
     "whyOthersWrong",
     "insufficientEvidence",
+    "topicNotCovered",
+    "figureMissing",
   ],
 };
 
@@ -296,15 +310,20 @@ export async function runGenerationPass(
     imageUrl?: string | null;
   },
   hint?: string,
+  /**
+   * The question's figure, fetched once per run by the pipeline (see
+   * loadQuestionImage). Omitted (scripts): fetched here from imageUrl.
+   */
+  images?: ImageInput[],
 ): Promise<StructuredAnswer> {
-  // Figure-based questions ("לפי הגרף המצורף") are unanswerable without the
-  // figure itself — send it alongside the text. Non-fatal if the fetch fails.
-  const images: ImageInput[] = [];
-  if (question.imageUrl) {
-    try {
-      images.push(await fetchImageInput(question.imageUrl));
-    } catch (e) {
-      console.warn(`[rag.answer] question image not sent: ${(e as Error).message}`);
+  if (!images) {
+    images = [];
+    if (question.imageUrl) {
+      try {
+        images.push(await fetchImageInput(question.imageUrl));
+      } catch (e) {
+        console.warn(`[rag.answer] question image not sent: ${(e as Error).message}`);
+      }
     }
   }
   const userPrompt = buildUserPrompt({ ...question, chunks, hint, hasImage: images.length > 0 });
@@ -347,6 +366,101 @@ function reconcileCorrectAnswer(parsed: StructuredAnswer): void {
       `is empty. Auto-correcting to "${inferred}".`,
   );
   parsed.correctAnswer = inferred;
+}
+
+// Confidence ceiling for an answer generated without the figure its question
+// depends on: low enough to land in the queue's low-quality list.
+const BLIND_ANSWER_MAX_CONFIDENCE = 0.3;
+
+/**
+ * Questions written for an older Miller edition can ask about content the
+ * current edition dropped. Judged on the FINAL pass only: a final
+ * insufficientEvidence answer has already been through the widened
+ * last-resort retrieval, so "no coverage" here is not one bad search.
+ */
+function isTopicMissingFromEdition(s: StructuredAnswer): boolean {
+  return s.insufficientEvidence && (s.topicNotCovered === true || s.evidence.length === 0);
+}
+
+/**
+ * Mark (or clear) Question.notInEdition from a generated answer. A later run
+ * that finds evidence clears a stale flag. Skipped for blind runs: missing
+ * the figure, not the edition, may be why nothing matched.
+ */
+async function syncEditionFlag(
+  questionId: number,
+  current: { notInEdition: boolean },
+  s: StructuredAnswer,
+): Promise<void> {
+  const missing = isTopicMissingFromEdition(s);
+  if (missing) {
+    console.info(`[rag.answer] Q${questionId}: topic not found in the current edition; flagged notInEdition`);
+    await db.question.update({
+      where: { id: questionId },
+      data: { notInEdition: true, notInEditionNote: s.explanation.slice(0, 2000), notInEditionAt: new Date() },
+    });
+  } else if (current.notInEdition) {
+    await db.question.update({
+      where: { id: questionId },
+      data: { notInEdition: false, notInEditionNote: null, notInEditionAt: null },
+    });
+  }
+}
+
+/**
+ * Figure-based questions ("לפי הגרף המצורף") are unanswerable without the
+ * figure itself. Fetch it once per run; null when the question has no image.
+ * `blind` = it has one but the fetch failed (the run continues text-only).
+ */
+async function loadQuestionImage(
+  questionId: number,
+  imageUrl: string | null,
+): Promise<{ image: ImageInput | null; blind: boolean }> {
+  if (!imageUrl) return { image: null, blind: false };
+  try {
+    return { image: await fetchImageInput(imageUrl), blind: false };
+  } catch (e) {
+    console.warn(`[rag.answer] Q${questionId}: question image not fetched, answering blind: ${(e as Error).message}`);
+    return { image: null, blind: true };
+  }
+}
+
+const IMAGE_DESCRIPTION_SYS = [
+  "You describe the figure attached to an anesthesiology board-exam question, for two uses: as search text against an English textbook (Miller's Anesthesia), and as the image's alt text.",
+  "Output ONLY 1-3 plain English sentences, no preamble.",
+  "Name the kind of figure (e.g. lung pressure-volume curves, left-ventricular pressure-volume loop, cardiac action potential, capnogram, transthoracic echocardiogram view), its axes and units, and its labelled elements (curves, phases, regions, arrows) with their labels.",
+  "Describe only what is shown. Do NOT name a diagnosis, say which labelled element matches which condition, or hint at the correct answer.",
+].join("\n");
+
+/**
+ * Text for retrieval: the admin-written imageAlt when present, else a Flash
+ * description of the image, persisted to imageAlt (reused on later runs and
+ * served as the image's alt text). Non-fatal: null on failure.
+ */
+async function describeQuestionImage(
+  questionId: number,
+  image: ImageInput | null,
+  existingAlt: string | null,
+  stem: string,
+): Promise<string | null> {
+  if (existingAlt?.trim()) return existingAlt.trim();
+  if (!image) return null;
+  try {
+    const out = (
+      await generateText(FLASH_MODEL, IMAGE_DESCRIPTION_SYS, `Question stem (context only): ${stem}`, {
+        images: [image],
+        thinkingLevel: "low",
+      })
+    )
+      .trim()
+      .slice(0, 1000);
+    if (!out) return null;
+    await db.question.update({ where: { id: questionId }, data: { imageAlt: out } });
+    return out;
+  } catch (e) {
+    console.warn(`[rag.answer] Q${questionId}: image description failed: ${(e as Error).message}`);
+    return null;
+  }
 }
 
 export async function generateExplanationForQuestionV2(
@@ -406,6 +520,7 @@ export async function generateExplanationForQuestionV2(
       jobId,
       hint,
     });
+    await syncEditionFlag(questionId, question, payload.structured);
     await db.ragRun.create({
       data: {
         questionId,
@@ -421,7 +536,12 @@ export async function generateExplanationForQuestionV2(
     return created;
   }
 
-  // 2) Build queries (Hebrew original + English mirror) --------------------
+  // 2) Question image: fetched once, described for retrieval ---------------
+  const { image, blind } = await loadQuestionImage(questionId, question.imageUrl);
+  const images = image ? [image] : [];
+  const imageDescription = await describeQuestionImage(questionId, image, question.imageAlt, question.stem);
+
+  // 3) Build queries (Hebrew original + English mirror) --------------------
   const hebrewQuery = [
     question.stem,
     "א.", question.optionA, "ב.", question.optionB, "ג.", question.optionC, "ד.", question.optionD,
@@ -438,6 +558,7 @@ export async function generateExplanationForQuestionV2(
     `ב. ${question.optionB}`,
     `ג. ${question.optionC}`,
     `ד. ${question.optionD}`,
+    ...(imageDescription ? [`איור השאלה: ${imageDescription}`] : []),
   ].join("\n");
   if (!englishQuery) {
     try {
@@ -451,7 +572,13 @@ export async function generateExplanationForQuestionV2(
     }
   }
 
-  // 3) Retrieve ------------------------------------------------------------
+  // The stem of a figure question ("what does curve C show?") says little;
+  // the figure description carries the topic. Not persisted into stemEn.
+  if (imageDescription) {
+    englishQuery = englishQuery ? `${englishQuery}\nFigure: ${imageDescription}` : imageDescription;
+  }
+
+  // 4) Retrieve ------------------------------------------------------------
   const candidates = await retrieveCandidates({
     hebrewQuery,
     englishQuery,
@@ -461,11 +588,11 @@ export async function generateExplanationForQuestionV2(
     throw new Error("No chunks retrieved — make sure at least one chapter is ingested");
   }
 
-  // 4) Rerank into a wider pool, then enforce per-chapter diversity -------
+  // 5) Rerank into a wider pool, then enforce per-chapter diversity -------
   const rerankedPool = await rerankWithFlashJudge(rerankQuery, candidates, RERANK_POOL);
   let finalChunks = pickDiverseTopN(rerankedPool, TOP_K_GEN, MAX_CHUNKS_PER_CHAPTER);
 
-  // 5) Flash-first cascade --------------------------------------------------
+  // 6) Flash-first cascade --------------------------------------------------
   //    Flash answers first. Its answer is kept only when it matches the
   //    official key (or an admin-accepted alternative) and it found evidence:
   //    a blind model agreeing with the key is the verification. Otherwise Pro
@@ -477,7 +604,7 @@ export async function generateExplanationForQuestionV2(
   let structured: StructuredAnswer | null = null;
   if (!hint && keyAnswers) {
     try {
-      const flash = await runGenerationPass(FLASH_MODEL, finalChunks, question);
+      const flash = await runGenerationPass(FLASH_MODEL, finalChunks, question, undefined, images);
       if (!flash.insufficientEvidence && keyAnswers.has(flash.correctAnswer)) {
         structured = flash;
         usedModel = FLASH_MODEL;
@@ -495,11 +622,11 @@ export async function generateExplanationForQuestionV2(
     }
   }
   if (!structured) {
-    structured = await runGenerationPass(GEN_MODEL, finalChunks, question, hint);
+    structured = await runGenerationPass(GEN_MODEL, finalChunks, question, hint, images);
   }
   let escalated = false;
 
-  // 6) Last-resort retry: Pro reported insufficient evidence on this set.
+  // 7) Last-resort retry: Pro reported insufficient evidence on this set.
   //    (An accepted Flash answer never has insufficientEvidence set.)
   //    Expand retrieval with entity hints from the first pass and try a
   //    wider, still-diversified chunk set.
@@ -524,10 +651,29 @@ export async function generateExplanationForQuestionV2(
       RETRY_RERANK_POOL,
     );
     finalChunks = pickDiverseTopN(expandedPool, RETRY_TOP_K_GEN, RETRY_MAX_CHUNKS_PER_CHAPTER);
-    structured = await runGenerationPass(GEN_MODEL, finalChunks, question, hint);
+    structured = await runGenerationPass(GEN_MODEL, finalChunks, question, hint, images);
   }
 
-  // 7) Persist + cache + observability ------------------------------------
+  // A figure question answered without its figure is a guess dressed as an
+  // answer: flag it (escalated + capped confidence) so it lands in the queue's
+  // low-quality list for a regeneration once the image is there. Two ways to
+  // be blind: the attached image failed to load, or the question was imported
+  // without its image at all (the model reports figureMissing; an admin's
+  // "no image needed" overrides it).
+  const figureMissing = !question.imageUrl && !question.imageNotNeeded && structured.figureMissing === true;
+  if (figureMissing && !question.missingImage) {
+    console.info(`[rag.answer] Q${questionId}: refers to a figure that is not attached; flagged missingImage`);
+    await db.question.update({ where: { id: questionId }, data: { missingImage: true } });
+  }
+  const answeredBlind = blind || figureMissing;
+  if (answeredBlind) {
+    escalated = true;
+    structured.confidence = Math.min(structured.confidence, BLIND_ANSWER_MAX_CONFIDENCE);
+  } else {
+    await syncEditionFlag(questionId, question, structured);
+  }
+
+  // 8) Persist + cache + observability ------------------------------------
   const { chapterIds, primaryChapterId } = await deriveChapterTags(structured);
   const sourceChapters = [...new Set(finalChunks.map((c) => c.chapterNumber))].sort((a, b) => a - b);
 
@@ -565,7 +711,7 @@ export async function generateExplanationForQuestionV2(
   // Skip when a hint was supplied (hint-specific output) and when staging a
   // candidate (the admin explicitly wants a fresh attempt, or the answer
   // disagrees with the key; the cache should mirror the live answer).
-  if (!hint && target === "answer") {
+  if (!hint && !answeredBlind && target === "answer") {
     await db.questionQueryCache.upsert({
       where: { questionHash: hash },
       create: { questionHash: hash, payload: payload as unknown as Prisma.InputJsonValue },

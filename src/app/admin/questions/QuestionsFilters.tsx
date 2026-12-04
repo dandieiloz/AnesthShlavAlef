@@ -211,6 +211,7 @@ export function QuestionsFilters({ chapters }: { chapters: Chapter[] }) {
           <option value="3">גרסה 3</option>
           <option value="4">גרסה 4</option>
           <option value="5">גרסה 5 (Flash קודם)</option>
+          <option value="6">גרסה 6 (איור בחיפוש)</option>
         </select>
       </div>
 

@@ -36,6 +36,17 @@ export type StructuredAnswer = {
   explanation: string;
   whyOthersWrong: { A: string; B: string; C: string; D: string };
   insufficientEvidence: boolean;
+  /**
+   * The question's topic itself (not just a detail) appears nowhere in the
+   * passages: likely written for an older Miller edition. Optional for cached
+   * payloads from before v6.
+   */
+  topicNotCovered?: boolean;
+  /**
+   * The question refers to a figure (graph/ECG/image) that was not attached,
+   * and cannot be answered without it. Optional for pre-v6 cached payloads.
+   */
+  figureMissing?: boolean;
 };
 
 /** Persisted cache payload — everything needed to reconstitute a GeminiAnswer for a repeated question. */

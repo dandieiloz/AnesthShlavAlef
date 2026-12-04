@@ -13,6 +13,8 @@ import {
 import {
   enqueueInitialJobAction,
   enqueueRegenerationAction,
+  dismissNotInEditionAction,
+  markImageNotNeededAction,
 } from "@/app/admin/queue/actions";
 import {
   resolveReportAction,
@@ -135,6 +137,11 @@ export async function AdminQuestionPanel({
               מושבתת
             </span>
           ) : null}
+          {q.notInEdition ? (
+            <span className="rounded bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-800 dark:bg-violet-900/40 dark:text-violet-200">
+              לא במהדורה הנוכחית
+            </span>
+          ) : null}
           {q.adminApproved ? (
             <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
               מאושרת ידנית
@@ -156,6 +163,49 @@ export async function AdminQuestionPanel({
           <DeleteQuestionButton questionId={q.id} chapterNumber={q.chapter.number} />
         </div>
       </div>
+      {q.missingImage && !q.imageUrl && !q.imageNotNeeded && (
+        <div className="mt-2 rounded border border-cyan-300 dark:border-cyan-700 bg-cyan-50 dark:bg-cyan-950/30 p-3 text-sm space-y-2">
+          <p className="font-medium text-cyan-800 dark:text-cyan-300">
+            השאלה מפנה לאיור שלא צורף — כנראה יובאה בלעדיו. העלו את האיור מהמבחן המקורי בטופס התמונה שלמטה.
+          </p>
+          <form
+            action={async () => {
+              "use server";
+              await markImageNotNeededAction([questionId]);
+            }}
+          >
+            <button type="submit" className="rounded border px-2 py-1 text-xs hover:bg-muted">
+              אין צורך בתמונה
+            </button>
+          </form>
+        </div>
+      )}
+      {q.notInEdition && (
+        <div className="mt-2 rounded border border-violet-300 dark:border-violet-700 bg-violet-50 dark:bg-violet-950/30 p-3 text-sm space-y-2">
+          <p className="font-medium text-violet-800 dark:text-violet-300">
+            נושא השאלה לא נמצא במהדורה הנוכחית של Miller — ייתכן שנכתבה למהדורה קודמת.
+            {q.notInEditionAt && (
+              <span className="font-normal text-xs text-muted-foreground"> (סומן {q.notInEditionAt.toLocaleDateString("he-IL")})</span>
+            )}
+          </p>
+          {q.notInEditionNote && (
+            <details>
+              <summary className="cursor-pointer text-xs text-violet-700 dark:text-violet-300">מה חסר לפי המודל</summary>
+              <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">{q.notInEditionNote}</p>
+            </details>
+          )}
+          <form
+            action={async () => {
+              "use server";
+              await dismissNotInEditionAction([questionId]);
+            }}
+          >
+            <button type="submit" className="rounded border px-2 py-1 text-xs hover:bg-muted">
+              בטל סימון (הנושא כן קיים בספר)
+            </button>
+          </form>
+        </div>
+      )}
       {error && (
         <div className="mt-2 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 p-3 text-sm text-red-800 dark:text-red-300">
           חולל הסבר נכשל: {error === "chapter-not-ingested" ? "הפרק עוד לא נטען עם תוכן" : decodeURIComponent(error)}

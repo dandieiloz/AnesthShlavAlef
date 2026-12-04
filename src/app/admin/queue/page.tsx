@@ -4,6 +4,8 @@ import Link from "next/link";
 import { QueueClient, type QueueJobRow, type UnansweredQuestion, type LowQualityQuestion } from "./QueueClient";
 import type { JobStatus, Prisma } from "@prisma/client";
 import { AdminNav } from "../AdminNav";
+import { NotInEditionPanel, type NotInEditionQuestion } from "./NotInEditionPanel";
+import { MissingImagePanel, type MissingImageQuestion } from "./MissingImagePanel";
 import { getPublishConfidenceThreshold } from "@/lib/publish-threshold";
 
 const STATUS_LABEL: Record<JobStatus, string> = {
@@ -171,6 +173,9 @@ export default async function QueuePage({
       ? (await db.question.findMany({
           where: {
             geminiAnswer: { is: LOW_QUALITY_ANSWER },
+            // Flagged as missing from the current edition: regenerating repeats
+            // the same empty search, so they get their own panel instead.
+            notInEdition: false,
             generationJobs: {
               none: { status: { in: ["PENDING", "PROCESSING", "FAILED"] } },
             },
@@ -196,6 +201,49 @@ export default async function QueuePage({
           escalated: q.geminiAnswer?.escalated ?? false,
           insufficientEvidence: q.geminiAnswer?.insufficientEvidence ?? false,
           lastHint: q.geminiAnswer?.generationHint ?? null,
+        }))
+      : [];
+
+  // On the active tab only: questions flagged as missing from the current
+  // Miller edition that the admin hasn't disabled or dismissed yet.
+  const notInEditionQuestions: NotInEditionQuestion[] =
+    !filter || filter === "active"
+      ? (await db.question.findMany({
+          where: { notInEdition: true, disabled: false },
+          select: {
+            id: true,
+            stem: true,
+            source: true,
+            notInEditionNote: true,
+            notInEditionAt: true,
+            chapter: { select: { number: true } },
+          },
+          orderBy: { notInEditionAt: "desc" },
+        })).map((q) => ({
+          id: q.id,
+          stem: q.stem,
+          source: q.source ?? null,
+          chapterNumber: q.chapter.number,
+          note: q.notInEditionNote ?? null,
+          flaggedAt: q.notInEditionAt?.toISOString() ?? null,
+        }))
+      : [];
+
+  // On the active tab only: questions that refer to a figure but have no image.
+  // Disabled ones are listed too (after the active ones): an admin who finds
+  // the image can upload it and re-enable the question.
+  const missingImageQuestions: MissingImageQuestion[] =
+    !filter || filter === "active"
+      ? (await db.question.findMany({
+          where: { missingImage: true, imageUrl: null, imageNotNeeded: false },
+          select: { id: true, stem: true, source: true, disabled: true, chapter: { select: { number: true } } },
+          orderBy: [{ disabled: "asc" }, { id: "asc" }],
+        })).map((q) => ({
+          id: q.id,
+          stem: q.stem,
+          source: q.source ?? null,
+          chapterNumber: q.chapter.number,
+          disabled: q.disabled,
         }))
       : [];
 
@@ -229,6 +277,16 @@ export default async function QueuePage({
             איכות נמוכה: {lowQualityQuestions.length}
           </span>
         )}
+        {notInEditionQuestions.length > 0 && (
+          <span className="rounded-full px-3 py-1 text-xs font-medium bg-violet-100 dark:bg-violet-900/30 text-violet-800 dark:text-violet-300">
+            לא במהדורה הנוכחית: {notInEditionQuestions.length}
+          </span>
+        )}
+        {missingImageQuestions.length > 0 && (
+          <span className="rounded-full px-3 py-1 text-xs font-medium bg-cyan-100 dark:bg-cyan-900/30 text-cyan-800 dark:text-cyan-300">
+            איור חסר: {missingImageQuestions.length}
+          </span>
+        )}
       </div>
 
       {/* Filter tabs */}
@@ -253,6 +311,10 @@ export default async function QueuePage({
           );
         })}
       </div>
+
+      <MissingImagePanel questions={missingImageQuestions} />
+
+      <NotInEditionPanel questions={notInEditionQuestions} />
 
       <QueueClient rows={rows} unansweredQuestions={unansweredQuestions} lowQualityQuestions={lowQualityQuestions} />
     </div>
