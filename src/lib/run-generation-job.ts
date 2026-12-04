@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { generateExplanationForQuestion } from "@/lib/rag";
+import { logJobFailure, logJobSuccess } from "@/lib/generation-attempts";
 
 export type RunJobResult =
   /** staged: the output went to /admin/candidates (a regeneration, or an
@@ -54,6 +55,7 @@ export async function runGenerationJob(jobId: number): Promise<RunJobResult> {
         ...(staged && job.kind === "INITIAL" ? { kind: "REGENERATE" as const } : {}),
       },
     });
+    await logJobSuccess(job);
     return { ok: true, jobId, status: "DONE", staged };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -61,6 +63,7 @@ export async function runGenerationJob(jobId: number): Promise<RunJobResult> {
       where: { id: jobId },
       data: { status: "FAILED", finishedAt: new Date(), lastError: msg },
     });
+    await logJobFailure(job, msg);
     return { ok: false, jobId, status: "FAILED", error: msg };
   }
 }

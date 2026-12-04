@@ -239,6 +239,7 @@ model Question {
   bookmarks       Bookmark[]
   ragRuns         RagRun[]
   generationJobs  AnswerGenerationJob[]
+  generationAttempts GenerationAttempt[]
   sentenceHighlights SentenceHighlight[]
   debugReports    DebugReport[]
   adminNotes      QuestionAdminNote[]
@@ -619,9 +620,38 @@ model AnswerGenerationJob {
   question    Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
   createdBy   User?      @relation("JobCreator", fields: [createdById], references: [id])
   candidate   GeminiAnswerCandidate?
+  attemptLogs GenerationAttempt[]
 
   @@index([status, queuedAt])
   @@index([questionId])
+}
+
+/// Append-only log of every answer-generation attempt and its outcome, so the
+/// queue (מרכז התור) can show why a question failed before instead of offering
+/// it again blind. Survives job cleanup (jobId is set null when the job row is
+/// deleted). Also records admin decisions on a staged candidate.
+model GenerationAttempt {
+  id          Int       @id @default(autoincrement())
+  questionId  Int
+  jobId       Int?
+  kind        JobKind
+  /// FAILED (error) | LOW_QUALITY (weak result) | STAGED (candidate for review)
+  /// | PUBLISHED (live, ok) | ACCEPTED / DISCARDED (admin decision on a candidate)
+  outcome     String
+  /// Human-readable reasons (Hebrew), e.g. "ביטחון 45%", "ראיות חסרות", an error.
+  reasons     String[]  @default([])
+  confidence  Float?
+  escalated   Boolean   @default(false)
+  insufficientEvidence Boolean @default(false)
+  answer      Choice?
+  model       String?
+  hint        String?   @db.Text
+  createdAt   DateTime  @default(now())
+
+  question Question             @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  job      AnswerGenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([questionId, createdAt])
 }
 
 /// Raw question sets submitted by visitors (including non-authenticated) via /contribute.

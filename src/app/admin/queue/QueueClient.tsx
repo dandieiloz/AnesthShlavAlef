@@ -22,6 +22,8 @@ import {
   groupItems,
   sourceChapterGroupings,
 } from "./QuickSelect";
+import { AttemptHistory } from "./AttemptHistory";
+import type { AttemptLogEntry } from "@/lib/generation-attempts-shared";
 
 export type QueueJobRow = {
   id: number;
@@ -39,6 +41,8 @@ export type QueueJobRow = {
   startedAt: string | null;
   finishedAt: string | null;
   regenerationHint: string | null;
+  /** Earlier generation attempts for this question, newest first. */
+  history: AttemptLogEntry[];
 };
 
 export type UnansweredQuestion = {
@@ -47,6 +51,8 @@ export type UnansweredQuestion = {
   source: string | null;
   chapterNumber: number;
   chapterTitle: string;
+  /** Earlier generation attempts for this question, newest first. */
+  history: AttemptLogEntry[];
 };
 
 export type LowQualityQuestion = UnansweredQuestion & {
@@ -125,11 +131,15 @@ export function QueueClient({
   rows: initialRows,
   unansweredQuestions: initialUnanswered = [],
   lowQualityQuestions: initialLowQuality = [],
+  confidenceThreshold,
 }: {
   rows: QueueJobRow[];
   unansweredQuestions?: UnansweredQuestion[];
   lowQualityQuestions?: LowQualityQuestion[];
+  /** Publish confidence threshold in [0,1] (admin setting); below it counts as low quality. */
+  confidenceThreshold: number;
 }) {
+  const thresholdPct = Math.round(confidenceThreshold * 100);
   const router = useRouter();
   const [rows, setRows] = useState<QueueJobRow[]>(initialRows);
   const [unanswered, setUnanswered] = useState<UnansweredQuestion[]>(initialUnanswered);
@@ -574,6 +584,7 @@ export function QueueClient({
                       {q.source && (
                         <p className="text-xs text-muted-foreground mt-0.5">{q.source}</p>
                       )}
+                      <AttemptHistory history={q.history} />
                     </td>
                     <td className="px-3 py-2 text-center text-xs text-muted-foreground">
                       {q.chapterNumber}
@@ -619,7 +630,7 @@ export function QueueClient({
             </div>
           </div>
           <p className="text-xs text-rose-700/80 dark:text-rose-300/80">
-            תשובות עם ביטחון נמוך מ־70%, סומנו Escalated, או שהמודל הצהיר על ראיות חסרות.
+            תשובות עם ביטחון נמוך מ־{thresholdPct}%, סומנו Escalated, או שהמודל הצהיר על ראיות חסרות.
           </p>
           <QuickSelectBar
             groupings={lowGroupings}
@@ -665,13 +676,14 @@ export function QueueClient({
                         {q.source && (
                           <p className="text-xs text-muted-foreground mt-0.5">{q.source}</p>
                         )}
+                        <AttemptHistory history={q.history} />
                       </td>
                       <td className="px-3 py-2 text-center text-xs text-muted-foreground">
                         {q.chapterNumber}
                       </td>
                       <td className="px-3 py-2 text-center">
                         <div className="flex flex-wrap justify-center gap-1">
-                          {pct !== null && pct < 70 && (
+                          {q.confidence !== null && pct !== null && q.confidence < confidenceThreshold && (
                             <span
                               className={`rounded px-1.5 py-0.5 text-xs font-mono ${
                                 pct < 50
@@ -975,6 +987,7 @@ export function QueueClient({
                         ✗ {row.lastError}
                       </p>
                     )}
+                    <AttemptHistory history={row.history} />
                   </td>
 
                   <td className="px-3 py-2 text-center text-muted-foreground text-xs">
@@ -1107,6 +1120,11 @@ export function QueueClient({
                 <p className="text-xs text-purple-700 dark:text-purple-300 mb-2">
                   הרמז האחרון ששימש בחילול נטען מראש — ערוך או נקה אותו לפי הצורך.
                 </p>
+              )}
+              {hintModalQ.history.length > 0 && (
+                <div className="mb-2">
+                  <AttemptHistory history={hintModalQ.history} />
+                </div>
               )}
               <textarea
                 value={hintText}

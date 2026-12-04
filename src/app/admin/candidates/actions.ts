@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/auth";
 import { invalidateTranslations } from "@/lib/translate";
 import { rescoreAttemptsForQuestion } from "@/lib/rescore-attempts";
 import { revalidatePath } from "next/cache";
+import { logCandidateDecision } from "@/lib/generation-attempts";
 import type { Prisma } from "@prisma/client";
 
 export type CandidateActionResult = { ok: true } | { ok: false; error: string };
@@ -64,6 +65,7 @@ export async function acceptCandidateAction(questionId: number): Promise<Candida
     // answer it replaced; re-score past attempts so stats stay consistent.
     await rescoreAttemptsForQuestion(questionId, tx);
   });
+  await logCandidateDecision([candidate], "ACCEPTED");
 
   revalidatePath("/admin/candidates");
   revalidatePath("/admin/queue");
@@ -73,8 +75,11 @@ export async function acceptCandidateAction(questionId: number): Promise<Candida
 
 export async function discardCandidateAction(questionId: number): Promise<CandidateActionResult> {
   await requireAdmin();
+  const candidate = await db.geminiAnswerCandidate.findUnique({ where: { questionId } });
   const deleted = await db.geminiAnswerCandidate.deleteMany({ where: { questionId } });
   if (deleted.count === 0) return { ok: false, error: "אין מועמד פעיל לשאלה זו" };
+  if (candidate) await logCandidateDecision([candidate], "DISCARDED");
+  revalidatePath("/admin/queue");
   revalidatePath("/admin/candidates");
   revalidatePath(`/history/${questionId}`);
   return { ok: true };
@@ -98,9 +103,14 @@ export async function acceptAllCandidatesAction(
 export async function discardAllCandidatesAction(questionIds: number[]): Promise<number> {
   await requireAdmin();
   if (questionIds.length === 0) return 0;
+  const candidates = await db.geminiAnswerCandidate.findMany({
+    where: { questionId: { in: questionIds } },
+  });
   const result = await db.geminiAnswerCandidate.deleteMany({
     where: { questionId: { in: questionIds } },
   });
+  await logCandidateDecision(candidates, "DISCARDED");
+  revalidatePath("/admin/queue");
   revalidatePath("/admin/candidates");
   return result.count;
 }

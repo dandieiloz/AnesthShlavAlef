@@ -7,6 +7,7 @@ import { AdminNav } from "../AdminNav";
 import { NotInEditionPanel, type NotInEditionQuestion } from "./NotInEditionPanel";
 import { MissingImagePanel, type MissingImageQuestion } from "./MissingImagePanel";
 import { getPublishConfidenceThreshold } from "@/lib/publish-threshold";
+import { getAttemptLogs } from "@/lib/generation-attempts";
 
 const STATUS_LABEL: Record<JobStatus, string> = {
   PENDING: "ממתין",
@@ -123,7 +124,7 @@ export default async function QueuePage({
     return a.queuedAt.getTime() - b.queuedAt.getTime();
   });
 
-  const rows: QueueJobRow[] = jobs.map((j) => ({
+  const rows: Omit<QueueJobRow, "history">[] = jobs.map((j) => ({
     id: j.id,
     questionId: j.question.id,
     stem: j.question.stem,
@@ -142,7 +143,7 @@ export default async function QueuePage({
   }));
 
   // On the active tab only: find questions without an answer and without any open job
-  const unansweredQuestions: UnansweredQuestion[] =
+  const unansweredQuestions: Omit<UnansweredQuestion, "history">[] =
     !filter || filter === "active"
       ? (await db.question.findMany({
           where: {
@@ -168,7 +169,7 @@ export default async function QueuePage({
       : [];
 
   // On the active tab only: find questions whose existing answer is low-quality and have no open job
-  const lowQualityQuestions: LowQualityQuestion[] =
+  const lowQualityQuestions: Omit<LowQualityQuestion, "history">[] =
     !filter || filter === "active"
       ? (await db.question.findMany({
           where: {
@@ -176,6 +177,9 @@ export default async function QueuePage({
             // Flagged as missing from the current edition: regenerating repeats
             // the same empty search, so they get their own panel instead.
             notInEdition: false,
+            // A regeneration already staged for review lives in /admin/candidates;
+            // listing it here too is what made the same questions keep coming back.
+            geminiAnswerCandidate: null,
             generationJobs: {
               none: { status: { in: ["PENDING", "PROCESSING", "FAILED"] } },
             },
@@ -203,6 +207,20 @@ export default async function QueuePage({
           lastHint: q.geminiAnswer?.generationHint ?? null,
         }))
       : [];
+
+  // Questions whose regeneration is waiting for review (no longer repeated above).
+  const pendingCandidateCount =
+    !filter || filter === "active" ? await db.geminiAnswerCandidate.count() : 0;
+
+  // Attempt history for every question on screen, so earlier failures are visible.
+  const historyByQuestion = await getAttemptLogs([
+    ...new Set([
+      ...rows.map((r) => r.questionId),
+      ...unansweredQuestions.map((q) => q.id),
+      ...lowQualityQuestions.map((q) => q.id),
+    ]),
+  ]);
+  const historyOf = (id: number) => historyByQuestion.get(id) ?? [];
 
   // On the active tab only: questions flagged as missing from the current
   // Miller edition that the admin hasn't disabled or dismissed yet.
@@ -316,7 +334,21 @@ export default async function QueuePage({
 
       <NotInEditionPanel questions={notInEditionQuestions} />
 
-      <QueueClient rows={rows} unansweredQuestions={unansweredQuestions} lowQualityQuestions={lowQualityQuestions} />
+      {pendingCandidateCount > 0 && (
+        <div className="rounded border border-purple-300 bg-purple-50 px-4 py-2.5 text-sm text-purple-900 dark:border-purple-700 dark:bg-purple-950/30 dark:text-purple-200">
+          {pendingCandidateCount} שאלות כבר חוללו מחדש וממתינות לבדיקה — הן לא מוצגות שוב ברשימת האיכות הנמוכה.{" "}
+          <Link href="/admin/candidates" className="font-medium underline underline-offset-2">
+            מעבר לבדיקת המועמדים →
+          </Link>
+        </div>
+      )}
+
+      <QueueClient
+        rows={rows.map((r) => ({ ...r, history: historyOf(r.questionId) }))}
+        unansweredQuestions={unansweredQuestions.map((q) => ({ ...q, history: historyOf(q.id) }))}
+        lowQualityQuestions={lowQualityQuestions.map((q) => ({ ...q, history: historyOf(q.id) }))}
+        confidenceThreshold={lowConfidenceThreshold}
+      />
     </div>
   );
 }
