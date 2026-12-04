@@ -119,9 +119,11 @@ async function main() {
         const [x1, y1] = apply(ctm, 1, 1);
         const box = { x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) };
         if (box.x1 - box.x0 < 30 || box.y1 - box.y0 < 30) continue; // bullets, logos
-        let obj: { width: number; height: number; kind?: number; data?: Uint8ClampedArray; bitmap?: unknown } | null = null;
+        // A named type: `typeof obj` inside the try would be the narrowed `null`.
+        type PdfImage = { width: number; height: number; kind?: number; data?: Uint8ClampedArray; bitmap?: unknown };
+        let obj: PdfImage | null = null;
         try {
-          obj = fn === OPS.paintImageXObject ? (page.objs.get(args[0] as string) as typeof obj) : (args[0] as typeof obj);
+          obj = fn === OPS.paintImageXObject ? (page.objs.get(args[0] as string) as PdfImage | null) : (args[0] as PdfImage | null);
         } catch {
           obj = null;
         }
