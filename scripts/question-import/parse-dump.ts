@@ -23,6 +23,7 @@ import path from "node:path";
 type Line = { p: number; num: string | null; raw: string; text: string; cov: Map<string, number>; len: number; images: string[] };
 export type Q = {
   n: number;
+  qnum?: number; // printed question number, when detected
   stem: string;
   options: string[];
   answer: "A" | "B" | "C" | "D" | null;
@@ -81,7 +82,15 @@ function parseLine(s: string): Line {
   if (PDF) {
     // RTL extraction artefacts on mixed lines: "… .9" -> "9. …", "… .א" -> "א. …", "? …" -> "… ?"
     if (STRIP_BRACKETS) text = stripBrackets(text);
-    const tail = text.match(/^(.*\S)\s*\.\s*(\d{1,3}|[אבגד])\s*$/);
+    text = text.replace(/^\.(\d{1,3}|[אבגדה])\s+/, "$1. ");
+    // ")3 text" / "(2 text" / "-3 text" -> "3. text";  "Sepsis )א" -> "א. Sepsis"
+    text = text.replace(/^[()\-]\s*(\d{1,3}|[אבגדה])\s+(?=\S)/, "$1. ");
+    const tailParen = text.match(/^(.*\S)\s+[()]\s*([אבגדה]|\d)\s*$/);
+    if (tailParen && !LETTER_PREFIX.test(text) && !QNUM_PREFIX.test(text)) text = `${tailParen[2]}. ${tailParen[1]}`;
+    // "Fibrinolysis א." -> "א. Fibrinolysis"
+    const tailLetter = text.match(/^(.*\S)\s+([אבגדה])\s*\.\s*$/);
+    if (tailLetter && !LETTER_PREFIX.test(text)) text = `${tailLetter[2]}. ${tailLetter[1]}`;
+    const tail = text.match(/^(.*\S)\s+\.\s*(\d{1,3}|[אבגדה])\s*$/);
     if (tail && !QNUM_PREFIX.test(text) && !LETTER_PREFIX.test(text)) text = `${tail[2]}. ${tail[1]}`;
     if (/^\?\s*\S/.test(text) && !/\?\s*$/.test(text)) text = text.replace(/^\?\s*/, "") + "?";
   }
@@ -95,7 +104,7 @@ const hasPrefix = (t: string) => LETTER_PREFIX.test(t) || DIGIT_PREFIX.test(t);
 const MARKER = /^\s*(?:תשובה(?:\s*נכונה)?\s*[:\-]?\s*[1-4אבגד](?![\w֐-׿])|תשובה\s*[:\-]|עמוד(?:ים)?\s*\d|עמ'\s*[,\d]|.*תשובה\s*נכו[ןנ]ה?\s*[:\-–]|pages?\s*\d|\(\d{2,4}(?:\s*[-–,]\s*\d+)*\)\s*$|הסבר\s*:|reference|ref\s*:|answer\s*:|רפרנס|מקור\s*:)/i;
 const ANSWER_KEY = /^\s*(?:תשובה(?:\s*נכו[ןנ]ה?)?\s*[–-]?|answer)\s*[:\-]?\s*([1-4אבגדA-Da-d])(?![\w֐-׿])/i;
 // section headings like "פרק 8" carry no question content
-const HEADING = /^\s*(?:(?:פרק|chapter)\s*[-–]?\s*\d+(?![^?]*\?\s*$).*|שאלה\s*\(עמו[^)]*\)\s*:?\s*|התשובה הנכונה\s*[אבגד]?\s*)$/i;
+const HEADING = /^\s*(?:\d{2,4}(?:\s*-\s*\d{2,4})?\s*'עמ|(?:פרק|chapter)\s*[-–]?\s*\d+(?![^?]*\?\s*$).*|שאלה\s*\(עמו[^)]*\)\s*:?\s*|התשובה הנכונה\s*[אבגד]?\s*)$/i;
 
 async function main() {
   const dir = process.argv[2];
@@ -126,7 +135,10 @@ async function main() {
     if (!l.text && !(l.num && stemIds.has(l.num))) continue;
     const qn = l.text.match(QNUM_PREFIX);
     let isStart = false;
-    if (qn && +qn[1] === expected && !(+qn[1] === lastTyped + 1 && lastTyped >= 1 && !endsQ(l.text))) isStart = true;
+    if (process.env.DEBUG_QN && qn) console.log("QN", l.p, qn[1], "expected", expected, "lastTyped", lastTyped, JSON.stringify(l.text.slice(0, 40)));
+    // typed question number: the expected one, or a little ahead (resync after a missed question)
+    const qnOk = qn && +qn[1] >= expected && +qn[1] <= expected + 10 && (+qn[1] === expected || endsQ(l.text) || l.len > 25);
+    if (qnOk && !(+qn![1] === lastTyped + 1 && lastTyped >= 1 && !endsQ(l.text))) isStart = true;
     else if (l.num && stemIds.has(l.num)) isStart = true;
     else if (endsQ(l.text) && !hasPrefix(l.text) && l.len > 12) {
       // a "?" line only starts a new question if the current one already has an option run
@@ -136,8 +148,7 @@ async function main() {
     }
     if (isStart) {
       starts.push(i);
-      if (qn && +qn[1] === expected) expected++;
-      else expected = starts.length + 1;
+      if (qnOk) expected = +qn![1] + 1;
       lastTyped = 0;
     } else if (qn) lastTyped = +qn[1];
     else {
@@ -146,6 +157,7 @@ async function main() {
     }
   }
 
+  if (process.env.DEBUG_STARTS) for (const s of starts) console.log("START", lines[s].p, lines[s].text.slice(0, 60));
   // blocks; merge blocks that can't hold options into the next one
   type Block = { s: number; e: number };
   let blocks: Block[] = starts.map((s, k) => ({ s, e: starts[k + 1] ?? lines.length }));
@@ -319,7 +331,8 @@ async function main() {
     if (markIdx === null) flags.push("no-answer-mark");
     else answer = markIdx < 4 ? LETTERS[markIdx] : null;
 
-    qs.push({ n: qs.length + 1, stem: stripBrackets(stem), options: optLines.map((o) => stripBrackets(o.text.trim())), answer, images, optionImages, flags, p: bl[0].p });
+    const qnum = bl[0].text.match(QNUM_PREFIX)?.[1];
+    qs.push({ n: qs.length + 1, qnum: qnum ? +qnum : undefined, stem: stripBrackets(stem), options: optLines.map((o) => stripBrackets(o.text.trim())), answer, images, optionImages, flags, p: bl[0].p });
   }
 
   await writeFile(path.join(dir, "parsed.json"), JSON.stringify(qs, null, 1), "utf8");

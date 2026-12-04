@@ -47,7 +47,7 @@ async function upload(file: string) {
   return { path: objPath, url: `https://firebasestorage.googleapis.com/v0/b/${b.name}/o/${encodeURIComponent(objPath)}?alt=media&token=${token}` };
 }
 
-type Final = { n: number; source: string; stem: string; optionA: string; optionB: string; optionC: string; optionD: string; correctAnswer: "A" | "B" | "C" | "D" | null; image: string | null };
+type Final = { n: number; source: string; stem: string; optionA: string; optionB: string; optionC: string; optionD: string; correctAnswer: "A" | "B" | "C" | "D" | null; acceptedAnswers?: ("A" | "B" | "C" | "D")[]; image: string | null };
 
 async function main() {
   const dir = process.argv[2];
@@ -112,6 +112,7 @@ async function main() {
           optionC: q.optionC,
           optionD: q.optionD,
           correctAnswer: q.correctAnswer,
+          acceptedAnswers: q.acceptedAnswers ?? [],
           source: q.source,
           disabled: false, // user decision: queue run + publish-confidence gate is the review step
           imageUrl: img?.url ?? null,

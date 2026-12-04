@@ -20,6 +20,7 @@ export type Q = {
   stem: string;
   options: [string, string, string, string];
   answer: "A" | "B" | "C" | "D" | null;
+  accepted?: ("A" | "B" | "C" | "D")[]; // additional accepted answers
   images: string[];
   optionImages: string[][] | null;
   flags: string[];
@@ -128,14 +129,44 @@ async function main() {
       image = path.join(imgDir, `q${String(n).padStart(3, "0")}.png`);
       await compose(path.join(dir, "media"), q.images, q.optionImages, image);
     }
-    const options = q.options.map((o, k) => (o || (q.optionImages?.[k]?.length ? `ראה תמונה – ${HEB[k]}` : o)).trim()) as Q["options"];
     // strip textbook references the exam authors left in stems: "(Page 250, Chapter 9)", "(עמוד 259)"
     q.stem = q.stem
       .split("\n")
-      .filter((l) => !/^\s*\(?\s*(page|pages|p\.|chapter|figure|עמוד|עמודים|עמ'|פרק)\b[^)]*\)?\s*$/i.test(l))
+      .filter((l) => !/^\s*\(?\s*(page|pages|p\.|chapter|figure|עמוד|עמודים|עמ'|פרק)(?![\w֐-׿])[^)]*\)?\s*$/i.test(l) && !/^\s*[\d,\s\-–]+\s*(עמוד|עמודים|'עמ)\s*:?\s*$/.test(l))
       .join("\n")
       .replace(/\s*\((?:page|pages|chapter|עמוד|עמודים|עמ'|פרק)[^)]*\)\s*$/gim, "")
       .trim();
+    // bidi punctuation drift from PDF extraction next to English/number runs
+    // a visually-reversed Hebrew line has words that START with final letters (ךםןףץ)
+    const unreverse = (line: string) => {
+      const words = line.split(/\s+/).filter((w) => /[֐-׿]/.test(w));
+      // reversed spellings of very common words (מה, של, על, עם, כי, בין, זה, לפני, אחרי, כאשר, הנכונה, נכון)
+      const REV = new Set(["המ", "לש", "לע", "םע", "יכ", "ןיב", "הז", "ינפל", "ירחא", "רשאכ", "הנוכנה", "ןוכנ", "וא", "םא", "ךרד", "לכ"]);
+      const bad = words.filter((w) => /^[ךםןףץ]/.test(w) || REV.has(w.replace(/[^֐-׿]/g, ""))).length;
+      if (bad < 2 || bad < words.length * 0.2) return line;
+      let r = [...line].reverse().join("");
+      r = r.replace(/[A-Za-z0-9][A-Za-z0-9 .,:;%/+\-–'’()]*[A-Za-z0-9)%]/g, (m) => [...m].reverse().join(""));
+      return r.replace(/[()]/g, (c) => (c === "(" ? ")" : "("));
+    };
+    const bidi = (s: string) =>
+      s
+        .split("\n")
+        .map(unreverse)
+        .join("\n")
+        .replace(/\s\.\(([^()]*)\)\s*$/gm, " ($1).") // " .(recall bias)" -> " (recall bias)."
+        .replace(/\(\s*\)\s?([A-Za-z][A-Za-z0-9\-' ]*[A-Za-z0-9])/g, "($1)") // "( )dextrans" -> "(dextrans)"
+        .replace(/([A-Za-z][A-Za-z0-9\-]*)\(\s*\)/g, "($1)") // "exfoliation( )" -> "(exfoliation)"
+        .replace(/\s\.(\d[\d.,%]*)\s*$/gm, " $1.") // "לידוקאין .2%" -> "לידוקאין 2%."
+        .replace(/([֐-׿]) ,([A-Za-z0-9][^\s,]*)-(?=\s|$)/g, "$1-$2,") // "וב ,CBF-" -> "וב-CBF,"
+        .replace(/([֐-׿]) \.([A-Za-z0-9][^\n]*?)-(?=\s|$)/g, "$1-$2.") // "ב .monitor mode-" -> "ב-monitor mode."
+        .replace(/\?([A-Za-z0-9][\w\-+/.()' ]*?)\s*$/gm, "$1?") // "...לשינה ?REM" -> "...לשינה REM?"
+        .replace(/(^|\s)\.([A-Za-z0-9][\w\-+/()' ]*?)\s*$/gm, "$1$2.") // "סיבי .C" -> "סיבי C."
+        .replace(/(\s),(\d+)(?=\s)/g, "$1$2,") // "בשבוע ,32 מתוכנן" -> "בשבוע 32, מתוכנן"
+        .replace(/(^|\s)([בהלמכשו]) ([A-Za-z0-9][^\u0590-\u05FF\n]*?)-(?=\s|$)/gm, "$1$2-$3"); // "ה CSF-" / "ה Medial Temporal Lobe-" -> "ה-…"
+    q.stem = bidi(q.stem);
+    // leftover typed option prefixes ("ב. …", "2) …")
+    q.options = q.options.map((o) => bidi(o).replace(/^\s*[אבגדה1-5]\s*[.)]\s+(?=\S)/, "")) as Q["options"];
+    const options = q.options.map((o, k) => (o || (q.optionImages?.[k]?.length ? `ראה תמונה – ${HEB[k]}` : o)).trim()) as Q["options"];
     if (!q.answer) problems.push(`#${n} no answer`);
     if (q.options.length !== 4) problems.push(`#${n} has ${q.options.length} options`);
     if (options.some((o) => !o)) problems.push(`#${n} empty option`);
@@ -149,6 +180,7 @@ async function main() {
       optionC: options[2],
       optionD: options[3],
       correctAnswer: q.answer,
+      acceptedAnswers: (q.accepted ?? []).filter((a) => a !== q.answer),
       image: image ? path.relative(dir, image) : null,
       mediaNote: q.mediaNote ?? null,
       video: q.video ?? null,

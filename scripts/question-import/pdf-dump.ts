@@ -25,6 +25,8 @@ const mul = (m: M, n: M): M => [
 ];
 const apply = (m: M, x: number, y: number) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 
+// --bold-fonts=f2,f3: PDFs whose bold face is an unnamed embedded font
+const BOLD_FONTS = (process.argv.find((a) => a.startsWith("--bold-fonts="))?.split("=")[1] ?? "").split(",").filter(Boolean);
 type Rect = { x0: number; y0: number; x1: number; y1: number; color: string };
 type Img = { name: string; x0: number; y0: number; x1: number; y1: number };
 
@@ -68,9 +70,30 @@ async function main() {
     let fill: string | null = null;
     const stack: { ctm: M; fill: string | null }[] = [];
     let pendingBox: number[] | null = null;
+    // text colour: position of each showText with the fill colour in effect
+    const textColours: { x: number; y: number; color: string }[] = [];
+    const fakeBold: { x: number; y: number }[] = []; // text drawn with fill+stroke (render mode 2) = synthetic bold
+    let renderMode = 0;
+    let tm: M = [1, 0, 0, 1, 0, 0];
+    let lm: M = [1, 0, 0, 1, 0, 0];
+    let leading = 0;
     for (let i = 0; i < ops.fnArray.length; i++) {
       const fn = ops.fnArray[i];
       const args = ops.argsArray[i] as unknown[];
+      if (fn === OPS.beginText) tm = lm = [1, 0, 0, 1, 0, 0];
+      else if (fn === OPS.setTextMatrix) tm = lm = (Array.from(args as unknown as number[]).length === 6 ? Array.from(args as unknown as number[]) : Array.from(args[0] as number[])) as M;
+      else if (fn === OPS.moveText || fn === OPS.setLeadingMoveText) {
+        const [tx, ty] = args as number[];
+        if (fn === OPS.setLeadingMoveText) leading = -ty;
+        tm = lm = mul(lm, [1, 0, 0, 1, tx, ty]);
+      } else if (fn === OPS.setLeading) leading = args[0] as number;
+      else if (fn === OPS.setTextRenderingMode) renderMode = args[0] as number;
+      else if (fn === OPS.nextLine || fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) tm = lm = mul(lm, [1, 0, 0, 1, 0, -leading]);
+      if (fn === OPS.showText || fn === OPS.showSpacedText || fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) {
+        const m = mul(ctm, tm);
+        if (fill && !isPlain(fill)) textColours.push({ x: m[4], y: m[5], color: fill });
+        if (renderMode === 2 || renderMode === 6) fakeBold.push({ x: m[4], y: m[5] });
+      }
       if (fn === OPS.save) stack.push({ ctm, fill });
       else if (fn === OPS.restore) ({ ctm, fill } = stack.pop() ?? { ctm, fill });
       else if (fn === OPS.transform) ctm = mul(ctm, args as unknown as M);
@@ -113,7 +136,7 @@ async function main() {
 
     // --- text runs -> lines
     const tc = await page.getTextContent();
-    type Run = { s: string; x: number; y: number; w: number; h: number; dir: string; bold: boolean; color: string | null };
+    type Run = { s: string; x: number; y: number; w: number; h: number; dir: string; bold: boolean; color: string | null; fg: string | null };
     const runs: Run[] = [];
     for (const it of tc.items as { str: string; dir: string; transform: number[]; width: number; height: number; fontName: string }[]) {
       if (!it.str) continue;
@@ -126,7 +149,10 @@ async function main() {
       const x = it.transform[4], y = it.transform[5], w = it.width, h = it.height || Math.abs(it.transform[3]);
       const cx = x + w / 2, cy = y + h * 0.35;
       const hit = rects.find((r) => cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1);
-      runs.push({ s: it.str, x, y, w, h, dir: it.dir, bold: /bold|black|heavy|,B\b/i.test(fontName), color: hit?.color ?? null });
+      // coloured glyphs: a showText of non-plain colour starting inside this run on the same baseline
+      const fb = fakeBold.some((t) => Math.abs(t.y - y) <= 2 && t.x >= x - 2 && t.x <= x + Math.max(w, 2));
+      const tcol = textColours.find((t) => Math.abs(t.y - y) <= 2 && t.x >= x - 2 && t.x <= x + Math.max(w, 2));
+      runs.push({ s: it.str, x, y, w, h, dir: it.dir, bold: fb || BOLD_FONTS.includes(it.fontName.replace(/^g_d\d+_/, "")) || /bold|black|heavy|,B\b/i.test(fontName), color: hit?.color ?? null, fg: tcol?.color ?? null });
     }
     runs.sort((a, b) => b.y - a.y);
     const lines: Run[][] = [];
@@ -140,15 +166,31 @@ async function main() {
     for (const l of lines) {
       const rtl = l.filter((r) => r.dir === "rtl").reduce((a, r) => a + r.s.length, 0) >= l.filter((r) => r.dir === "ltr").reduce((a, r) => a + r.s.length, 0);
       l.sort((a, b) => (rtl ? b.x - a.x : a.x - b.x));
+      if (rtl) {
+        // inside an RTL line, a run of consecutive LTR items (English words, numbers) reads left-to-right
+        const isLtr = (r: Run) => r.dir === "ltr" && !/[֐-׿]/.test(r.s);
+        for (let i = 0; i < l.length; ) {
+          if (!isLtr(l[i])) {
+            i++;
+            continue;
+          }
+          let j = i;
+          while (j + 1 < l.length && isLtr(l[j + 1])) j++;
+          if (j > i) l.splice(i, j - i + 1, ...l.slice(i, j + 1).reverse());
+          i = j + 1;
+        }
+      }
       let text = "";
       let prev: Run | null = null;
       for (const r of l) {
         const gap = prev ? (rtl ? prev.x - (r.x + r.w) : r.x - (prev.x + prev.w)) : 0;
         if (prev && gap > 1.5 && !text.endsWith(" ") && !r.s.startsWith(" ")) text += " ";
-        const marks = [r.bold ? "b" : null, r.color ? colourName(r.color) : null].filter(Boolean);
+        const marks = [r.bold ? "b" : null, r.color ? colourName(r.color) : null, r.fg ? `c:${r.fg}` : null].filter(Boolean);
         text += marks.length && r.s.trim() ? `«${marks.join(",")} ${r.s}»` : r.s;
         prev = r;
       }
+      // mirrored brackets from RTL extraction: ")Hz(" -> "(Hz)"
+      if (rtl) text = text.replace(/\)([^()]*)\(/g, "($1)");
       text = text.replace(/«([^ »]+) ([^»]*)»(\s*)«\1 ([^»]*)»/g, "«$1 $2$3$4»").replace(/«([^ »]+) ([^»]*)»(\s*)«\1 ([^»]*)»/g, "«$1 $2$3$4»");
       if (text.trim()) pageOut.push({ y: l[0].y, text: text.trim() });
     }

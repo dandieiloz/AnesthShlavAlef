@@ -27,7 +27,9 @@ const jaccard = (a: Set<string>, b: Set<string>) => {
   return inter / (a.size + b.size - inter);
 };
 
-type Item = { key: string; norm: string; g: Set<string>; sg: Set<string>; og: Set<string>; label: string };
+type Item = { key: string; norm: string; g: Set<string>; sg: Set<string>; og: Set<string>; nums: string; label: string };
+// numbers in stem+options: same wording with different values (GCS, doses, gases) is a different question
+const numsOf = (s: string) => (s.match(/\d+(?:\.\d+)?/g) ?? []).sort().join(",");
 
 async function main() {
   const dirs = process.argv.slice(2);
@@ -43,6 +45,7 @@ async function main() {
     g: grams([r.stem, r.optionA, r.optionB, r.optionC, r.optionD].join(" ")),
     sg: grams(r.stem),
     og: grams([r.optionA, r.optionB, r.optionC, r.optionD].sort().join(" ")),
+    nums: numsOf([r.stem, r.optionA, r.optionB, r.optionC, r.optionD].join(" ")),
     label: `DB #${r.id} (${r.source ?? "?"})`,
   }));
 
@@ -58,6 +61,7 @@ async function main() {
         g: grams([q.stem, q.optionA, q.optionB, q.optionC, q.optionD].join(" ")),
         sg: grams(q.stem),
         og: grams([q.optionA, q.optionB, q.optionC, q.optionD].sort().join(" ")),
+        nums: numsOf([q.stem, q.optionA, q.optionB, q.optionC, q.optionD].join(" ")),
         label: `${path.basename(dir)} #${q.n}`,
       };
       let best: { score: number; against: string; kind: string } | null = null;
@@ -70,7 +74,7 @@ async function main() {
         const s = jaccard(it.g, o.g);
         // edited copies: near-identical stem (long enough to be specific) + similar options
         const editedCopy = (s >= 0.6 && it.sg.size >= 25 && jaccard(it.sg, o.sg) >= 0.8) || (it.og.size >= 40 && jaccard(it.og, o.og) >= 0.85 && jaccard(it.sg, o.sg) >= 0.35);
-        if ((s >= 0.7 || editedCopy) && (!best || s > best.score)) best = { score: s, against: o.label, kind: "fuzzy" };
+        if ((s >= 0.7 || editedCopy) && it.nums === o.nums && (!best || s > best.score)) best = { score: s, against: o.label, kind: "fuzzy" };
         else if (s >= 0.6 && (!near || s > near.score)) near = { score: s, against: o.label };
       }
       if (best) dupes.push({ n: q.n, ...best, score: +best.score.toFixed(2) });
