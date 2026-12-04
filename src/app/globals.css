@@ -93,19 +93,38 @@
     @apply border-border;
   }
 
-  html,
-  body {
+  html {
     height: 100%;
   }
 
+  /* min-height, not height: a fixed-height body lets the page overflow it, and its
+     padding-bottom then sits mid-page instead of after the footer, leaving the
+     footer (and its disclaimer) hidden behind the phone tab bar. */
   body {
     @apply bg-background text-foreground antialiased;
+    min-height: 100%;
+    /* Room for whatever is pinned to the bottom of the screen, so the footer stays visible. */
+    padding-bottom: calc(
+      var(--pin-tabbar, 0px) + var(--pin-actionbar, 0px) + var(--pin-pwa, 0px) + env(safe-area-inset-bottom)
+    );
   }
 
-  /* Room for the phone tab bar (and the home indicator under it), only while it's shown. */
   @media (max-width: 639.98px) {
     body:has([data-mobile-tabbar]) {
-      padding-bottom: calc(4rem + env(safe-area-inset-bottom));
+      --pin-tabbar: 4rem;
+    }
+    body:has([data-pwa-banner]) {
+      --pin-pwa: 5rem;
+    }
+  }
+  @media (min-width: 640px) {
+    body:has([data-pwa-banner]) {
+      --pin-pwa: 5.5rem;
+    }
+  }
+  @media (max-width: 1023.98px) {
+    body:has([data-mobile-actionbar]) {
+      --pin-actionbar: 4.75rem;
     }
   }
 

@@ -182,9 +182,8 @@ export function CheckDot({ checked, className }: { checked: boolean; className?:
 export function MobileActionBar({ summary, children }: { summary: ReactNode; children: ReactNode }) {
   return (
     <>
-      {/* Spacer so the last section isn't hidden behind the bar. */}
-      <div aria-hidden="true" className="h-20 lg:hidden" />
-      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t bg-card/95 px-4 py-3 shadow-[0_-4px_16px_-8px_rgba(0,0,0,0.25)] backdrop-blur-md sm:bottom-0 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:hidden">
+      {/* Body reserves room for this bar via [data-mobile-actionbar] (globals.css). */}
+      <div data-mobile-actionbar className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t bg-card/95 px-4 py-3 shadow-[0_-4px_16px_-8px_rgba(0,0,0,0.25)] backdrop-blur-md sm:bottom-0 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:hidden">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div className="min-w-0 text-sm">{summary}</div>
           {children}

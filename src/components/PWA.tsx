@@ -32,7 +32,10 @@ export function PWA({ locale }: { locale: "he" | "en" }) {
   if (!canInstall || dismissed) return null;
 
   return (
-    <div className="fixed inset-x-0 bottom-16 sm:bottom-0 z-50 flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div
+      data-pwa-banner
+      className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4 pb-2 sm:bottom-0 sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+    >
       <div className="flex w-full max-w-md items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <Download className="h-5 w-5" />
