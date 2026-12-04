@@ -12,3 +12,6 @@ textbook/*.pdf
 
 # local staging for bulk question import (exam content)
 /.import-work/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
