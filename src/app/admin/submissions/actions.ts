@@ -1,5 +1,6 @@
 "use server";
 import { db } from "@/lib/db";
+import { normalizeQuestionFields } from "@/lib/question-format";
 import { requireAdmin } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
@@ -87,11 +88,12 @@ export async function importSubmissionAction(
   let saved = 0;
   let skipped = 0;
 
-  for (const q of chosen) {
-    if (!q.stem || !q.optionA || !q.optionB || !q.optionC || !q.optionD) {
+  for (const raw of chosen) {
+    if (!raw.stem || !raw.optionA || !raw.optionB || !raw.optionC || !raw.optionD) {
       skipped++;
       continue;
     }
+    const q = normalizeQuestionFields(raw);
     const norm = normalize(q.stem);
     if (existingNorms.has(norm)) {
       skipped++;

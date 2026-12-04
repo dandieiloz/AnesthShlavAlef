@@ -4,6 +4,7 @@ import { CheckCircle2, RotateCcw, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { recordStandaloneAttemptAction } from "@/app/(user)/review-quiz-actions";
 import { useHideAnswers } from "./hide-answers";
+import { textDir } from "@/lib/text-dir";
 
 type Key = "A" | "B" | "C" | "D";
 
@@ -80,7 +81,7 @@ export function RetestOptions({
           const content = (
             <>
               <span className={letterClass}>{o.letter}</span>
-              <span className="flex-1 leading-snug">{o.text}</span>
+              <span className="flex-1 leading-snug text-start" dir={textDir(o.text, dir)}>{o.text}</span>
               {isCorrect && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />}
               {isWrongPick && <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />}
             </>

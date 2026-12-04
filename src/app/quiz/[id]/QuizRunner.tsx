@@ -60,6 +60,8 @@ import { getDictionary } from "@/lib/i18n";
 import type { Locale } from "@/lib/locale";
 import type { AnswerDistributionData } from "@/components/AnswerDistribution";
 import type { Choice, QuestionPayload } from "./quiz-session";
+import { textDir } from "@/lib/text-dir";
+import { QuestionStem } from "@/components/QuestionStem";
 
 const HEBREW_LETTERS = ["א", "ב", "ג", "ד"];
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
@@ -1088,7 +1090,7 @@ export function QuizRunner(props: Props) {
         {/* Question card */}
         <Card>
           <CardContent className="pt-6 space-y-5">
-            <p className="font-display text-lg leading-relaxed whitespace-pre-line">{display.stem}</p>
+            <QuestionStem stem={display.stem} className="font-display text-lg leading-relaxed" />
             <QuestionImage url={display.imageUrl} alt={display.imageAlt} />
             <QuestionVideo url={display.videoUrl} />
             {display.source && (
@@ -1200,7 +1202,7 @@ export function QuizRunner(props: Props) {
                     >
                       {HEBREW_LETTERS[i]}
                     </span>
-                    <span className="flex-1 leading-snug pt-0.5">{optionText}</span>
+                    <span className="flex-1 leading-snug pt-0.5 text-start" dir={textDir(optionText)}>{optionText}</span>
                     {/* Explicit correct / wrong marker so the right answer is
                         unmistakable even when the user crossed it out. */}
                     {isCorrectOption && (
@@ -1782,7 +1784,7 @@ function ProgressSummaryDialog({
                             </span>
                           )}
                           <span
-                            dir="auto"
+                            dir={textDir(item.stem)}
                             title={item.stem}
                             className="min-w-0 flex-1 truncate text-muted-foreground/90"
                           >

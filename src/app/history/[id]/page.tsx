@@ -24,6 +24,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getTranslatedFields } from "@/lib/translate";
 import { assertCanAccessQuestion } from "@/lib/plan";
 import { getAnswerDistribution } from "@/lib/answer-distribution";
+import { QuestionStem } from "@/components/QuestionStem";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
 
@@ -149,9 +150,7 @@ export default async function HistoryQuestionPage({
             </div>
           </div>
 
-          <p dir="auto" className="text-base font-medium leading-relaxed whitespace-pre-line [unicode-bidi:plaintext]">
-            {qT.stem}
-          </p>
+          <QuestionStem stem={qT.stem} className="text-base font-medium leading-relaxed" />
 
           <QuestionImage url={question.imageUrl} alt={question.imageAlt} />
           <QuestionVideo url={question.videoUrl} />

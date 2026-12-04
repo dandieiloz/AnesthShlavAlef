@@ -2,6 +2,7 @@
 import { requireAdmin } from "@/lib/auth";
 import { parseQuestion, parseMultipleQuestions, type ParsedQuestion } from "@/lib/wizard";
 import { db } from "@/lib/db";
+import { normalizeQuestionFields } from "@/lib/question-format";
 import { redirect } from "next/navigation";
 import { uploadQuestionImage, deleteQuestionImage, ImageValidationError } from "@/lib/question-image";
 
@@ -72,7 +73,8 @@ export async function saveMultipleQuestionsAction(items: QueueItem[]): Promise<S
 
   for (const item of items) {
     try {
-      const { stem, optionA, optionB, optionC, optionD, correctAnswer, source } = item;
+      const { stem, optionA, optionB, optionC, optionD } = normalizeQuestionFields(item);
+      const { correctAnswer, source } = item;
       if (!stem || !optionA || !optionB || !optionC || !optionD) {
         errors.push(`שאלה "${stem.slice(0, 40)}" — חסרים שדות`);
         continue;
@@ -183,11 +185,13 @@ export async function checkBatchDuplicatesAction(stems: string[]): Promise<Batch
 
 export async function saveWizardQuestionAction(formData: FormData) {
   const me = await requireAdmin();
-  const stem = String(formData.get("stem") ?? "").trim();
-  const optionA = String(formData.get("optionA") ?? "").trim();
-  const optionB = String(formData.get("optionB") ?? "").trim();
-  const optionC = String(formData.get("optionC") ?? "").trim();
-  const optionD = String(formData.get("optionD") ?? "").trim();
+  const { stem, optionA, optionB, optionC, optionD } = normalizeQuestionFields({
+    stem: String(formData.get("stem") ?? "").trim(),
+    optionA: String(formData.get("optionA") ?? "").trim(),
+    optionB: String(formData.get("optionB") ?? "").trim(),
+    optionC: String(formData.get("optionC") ?? "").trim(),
+    optionD: String(formData.get("optionD") ?? "").trim(),
+  });
   const rawCorrectAnswer = formData.get("correctAnswer");
   const correctAnswer =
     rawCorrectAnswer === "A" || rawCorrectAnswer === "B" || rawCorrectAnswer === "C" || rawCorrectAnswer === "D"
@@ -260,11 +264,13 @@ export type CreateSingleResult =
 /** Same as saveWizardQuestionAction but returns the new question id instead of redirecting. */
 export async function createSingleQuestionAction(formData: FormData): Promise<CreateSingleResult> {
   const me = await requireAdmin();
-  const stem = String(formData.get("stem") ?? "").trim();
-  const optionA = String(formData.get("optionA") ?? "").trim();
-  const optionB = String(formData.get("optionB") ?? "").trim();
-  const optionC = String(formData.get("optionC") ?? "").trim();
-  const optionD = String(formData.get("optionD") ?? "").trim();
+  const { stem, optionA, optionB, optionC, optionD } = normalizeQuestionFields({
+    stem: String(formData.get("stem") ?? "").trim(),
+    optionA: String(formData.get("optionA") ?? "").trim(),
+    optionB: String(formData.get("optionB") ?? "").trim(),
+    optionC: String(formData.get("optionC") ?? "").trim(),
+    optionD: String(formData.get("optionD") ?? "").trim(),
+  });
   const rawCorrectAnswer = formData.get("correctAnswer");
   const correctAnswer =
     rawCorrectAnswer === "A" || rawCorrectAnswer === "B" || rawCorrectAnswer === "C" || rawCorrectAnswer === "D"

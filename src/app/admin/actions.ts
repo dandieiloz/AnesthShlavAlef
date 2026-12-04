@@ -1,5 +1,6 @@
 "use server";
 import { db } from "@/lib/db";
+import { normalizeQuestionFields } from "@/lib/question-format";
 import { requireAdmin } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -27,7 +28,7 @@ export async function saveQuestionAction(formData: FormData) {
   const me = await requireAdmin();
   const rawCorrectAnswer = formData.get("correctAnswer");
   const rawAcceptedAnswers = formData.getAll("acceptedAnswers").map((v) => String(v));
-  const data = QuestionSchema.parse({
+  const data = normalizeQuestionFields(QuestionSchema.parse({
     id: formData.get("id") || undefined,
     chapterNumber: formData.get("chapterNumber"),
     stem: formData.get("stem"),
@@ -45,7 +46,7 @@ export async function saveQuestionAction(formData: FormData) {
         ? grp ? `${inst} ${yr} ${grp}` : `${inst} ${yr}`
         : inst || yr || undefined;
     })(),
-  });
+  }));
   // Defensive: never store the primary correct answer inside `acceptedAnswers`,
   // and de-duplicate. The primary is always implicitly accepted at validation time.
   const acceptedAnswers = Array.from(

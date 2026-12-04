@@ -18,6 +18,7 @@ import { readFile, writeFile, access } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { nanoid } from "nanoid";
+import { normalizeQuestionFields } from "../../src/lib/question-format";
 import { getApps, initializeApp, cert } from "firebase-admin/app";
 import { getStorage } from "firebase-admin/storage";
 
@@ -71,7 +72,8 @@ async function main() {
     if (!log.rolledBackAt) throw new Error(`${logPath} exists — already imported`);
   }
 
-  const qs: Final[] = JSON.parse(await readFile(path.join(dir, "final.json"), "utf8"));
+  // same clean-up as scripts/normalize-question-format.ts, so imports arrive formatted
+  const qs: Final[] = (JSON.parse(await readFile(path.join(dir, "final.json"), "utf8")) as Final[]).map(normalizeQuestionFields);
   const dupes: { n: number }[] = JSON.parse(await readFile(path.join(dir, "dupes.json"), "utf8"));
   const skip = new Set(dupes.map((d) => d.n));
   // safety net against re-imports: identical stem AND identical option set

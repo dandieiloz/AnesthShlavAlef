@@ -19,6 +19,8 @@ import { QuestionVideo } from "@/components/QuestionVideo";
 import { ReplyForm } from "../ReplyForm";
 import { DeleteThreadButton } from "../DeleteThreadButton";
 import { ArrowRight, FileQuestion, MessageSquare, BookOpen, CheckCircle2 } from "lucide-react";
+import { textDir } from "@/lib/text-dir";
+import { QuestionStem } from "@/components/QuestionStem";
 
 export const metadata: Metadata = {
   title: "חדר מתמחים",
@@ -100,9 +102,7 @@ export default async function ForumThreadPage({
                 <FileQuestion className="h-3 w-3" />
                 {t.questionBadge}
               </Badge>
-              <p className="text-base font-semibold whitespace-pre-wrap leading-snug [unicode-bidi:plaintext]" dir="auto">
-                {questionView?.qT.stem ?? thread.question?.stem}
-              </p>
+              <QuestionStem stem={questionView?.qT.stem ?? thread.question?.stem ?? ""} className="text-base font-semibold leading-snug" />
 
               {questionView ? (
                 <>
@@ -132,7 +132,7 @@ export default async function ForumThreadPage({
                       return (
                         <div key={k} className={rowClass}>
                           <span className={letterClass}>{letters[idx]}</span>
-                          <span dir="auto" className="flex-1 leading-snug [unicode-bidi:plaintext]">
+                          <span dir={textDir(optionTexts[idx])} className="flex-1 leading-snug text-start">
                             {optionTexts[idx]}
                           </span>
                           {isCorrect && (

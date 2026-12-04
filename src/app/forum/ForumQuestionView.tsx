@@ -6,15 +6,15 @@ import { AnswerExplanation } from "@/components/AnswerExplanation";
 import { QuestionImage } from "@/components/QuestionImage";
 import { QuestionVideo } from "@/components/QuestionVideo";
 import type { ForumQuestionView as Data } from "./actions";
+import { textDir } from "@/lib/text-dir";
+import { QuestionStem } from "@/components/QuestionStem";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
 
 export function ForumQuestionView({ data }: { data: Data }) {
   return (
     <div className="space-y-3" dir={data.locale === "he" ? "rtl" : "ltr"}>
-      <p className="text-base font-semibold whitespace-pre-wrap leading-snug [unicode-bidi:plaintext]" dir="auto">
-        {data.stem}
-      </p>
+      <QuestionStem stem={data.stem} className="text-base font-semibold leading-snug" />
 
       <QuestionImage url={data.imageUrl} alt={data.imageAlt} />
       <QuestionVideo url={data.videoUrl} />
@@ -31,7 +31,7 @@ export function ForumQuestionView({ data }: { data: Data }) {
           return (
             <div key={k} className={rowClass}>
               <span className={letterClass}>{data.letters[idx]}</span>
-              <span dir="auto" className="flex-1 leading-snug [unicode-bidi:plaintext]">
+              <span dir={textDir(data.optionTexts[idx])} className="flex-1 leading-snug text-start">
                 {data.optionTexts[idx]}
               </span>
               {isCorrect && <CheckCircle2 className="h-4 w-4 text-success shrink-0 mt-0.5" />}

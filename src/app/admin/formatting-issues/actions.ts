@@ -1,6 +1,7 @@
 "use server";
 
 import { db } from "@/lib/db";
+import { normalizeQuestionText } from "@/lib/question-format";
 import { requireAdmin } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { Type } from "@google/genai";
@@ -183,7 +184,8 @@ async function writeField(
 ): Promise<void> {
   if (source === "QUESTION") {
     if (!(QUESTION_FIELDS as readonly string[]).includes(field)) return;
-    await db.question.update({ where: { id: questionId }, data: { [field]: value } });
+    const clean = normalizeQuestionText(value, field === "stem" ? "stem" : "option").text;
+    await db.question.update({ where: { id: questionId }, data: { [field]: clean } });
     return;
   }
   if (source === "ANSWER") {
