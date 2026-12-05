@@ -32,6 +32,8 @@ export type CandidateRow = {
   chapterTitle: string;
   /** The question's official answer key (מפתח), if one is marked. */
   officialKey: Choice | null;
+  /** The question refers to a figure that isn't attached. */
+  missingImage: boolean;
   options: { key: Choice; text: string }[];
   candidate: AnswerPanel & { model: string };
   current: AnswerPanel | null;
@@ -51,8 +53,36 @@ export function CandidatesClient({ rows }: { rows: CandidateRow[] }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const unchangedIds = rows
-    .filter((r) => r.current && r.current.correctAnswer === r.candidate.correctAnswer)
+    .filter((r) => !r.officialKey && r.current && r.current.correctAnswer === r.candidate.correctAnswer)
     .map((r) => r.questionId);
+
+  // Existing answer, new candidate and official key all agree.
+  const allAgreeIds = rows
+    .filter(
+      (r) =>
+        r.current &&
+        r.officialKey &&
+        r.current.correctAnswer === r.candidate.correctAnswer &&
+        r.candidate.correctAnswer === r.officialKey,
+    )
+    .map((r) => r.questionId);
+
+  // New candidate matches the official key but differs from the existing answer (or there is none).
+  const fixesToKeyIds = rows
+    .filter(
+      (r) =>
+        r.officialKey &&
+        r.candidate.correctAnswer === r.officialKey &&
+        r.current?.correctAnswer !== r.candidate.correctAnswer,
+    )
+    .map((r) => r.questionId);
+
+  // New candidate flagged the textbook evidence as insufficient.
+  const insufficientIds = rows
+    .filter((r) => r.candidate.insufficientEvidence)
+    .map((r) => r.questionId);
+
+  const missingImageIds = rows.filter((r) => r.missingImage).map((r) => r.questionId);
 
   function toggle(qid: number) {
     setExpanded((prev) => {
@@ -183,9 +213,41 @@ export function CandidatesClient({ rows }: { rows: CandidateRow[] }) {
             onClick={selectUnchanged}
             disabled={pending || unchangedIds.length === 0}
             className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200"
-            title="בחר את כל המועמדים שבהם התשובה הנכונה לא השתנתה — בטוח לאשר ללא בדיקה ידנית"
+            title="בחר את כל המועמדים ללא מפתח שבהם התשובה הנכונה לא השתנתה"
           >
-            תשובה לא השתנתה ({unchangedIds.length})
+            תשובה לא השתנתה, ללא מפתח ({unchangedIds.length})
+          </button>
+          <button
+            onClick={() => setSelected(new Set(allAgreeIds))}
+            disabled={pending || allAgreeIds.length === 0}
+            className="rounded border border-emerald-400 bg-emerald-100 px-2 py-1 text-emerald-900 hover:bg-emerald-200 disabled:opacity-50 dark:border-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-100"
+            title="בחר את כל המועמדים שבהם קיים = חדש = מפתח"
+          >
+            קיים = חדש = מפתח ({allAgreeIds.length})
+          </button>
+          <button
+            onClick={() => setSelected(new Set(fixesToKeyIds))}
+            disabled={pending || fixesToKeyIds.length === 0}
+            className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-sky-800 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-700 dark:bg-sky-950/30 dark:text-sky-200"
+            title="בחר את כל המועמדים שבהם החדש תואם את המפתח אך שונה מהקיים"
+          >
+            חדש = מפתח ≠ קיים ({fixesToKeyIds.length})
+          </button>
+          <button
+            onClick={() => setSelected(new Set(insufficientIds))}
+            disabled={pending || insufficientIds.length === 0}
+            className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200"
+            title="בחר את כל המועמדים שבהם הראיות בספר הלימוד אינן מספיקות להוכחה חד-משמעית"
+          >
+            ראיות לא מספיקות ({insufficientIds.length})
+          </button>
+          <button
+            onClick={() => setSelected(new Set(missingImageIds))}
+            disabled={pending || missingImageIds.length === 0}
+            className="rounded border border-orange-300 bg-orange-50 px-2 py-1 text-orange-800 hover:bg-orange-100 disabled:opacity-50 dark:border-orange-700 dark:bg-orange-950/30 dark:text-orange-200"
+            title="בחר את כל המועמדים שהשאלה שלהם מפנה לאיור שלא צורף"
+          >
+            איור חסר ({missingImageIds.length})
           </button>
           <button
             onClick={selectAllRows}

@@ -24,6 +24,9 @@ export default async function CandidatesPage() {
           optionC: true,
           optionD: true,
           correctAnswer: true,
+          missingImage: true,
+          imageUrl: true,
+          imageNotNeeded: true,
           chapter: { select: { number: true, title: true } },
           geminiAnswer: {
             select: {
@@ -49,6 +52,7 @@ export default async function CandidatesPage() {
     chapterNumber: c.question.chapter.number,
     chapterTitle: c.question.chapter.title,
     officialKey: c.question.correctAnswer,
+    missingImage: c.question.missingImage && !c.question.imageUrl && !c.question.imageNotNeeded,
     options: [
       { key: "A", text: c.question.optionA },
       { key: "B", text: c.question.optionB },
