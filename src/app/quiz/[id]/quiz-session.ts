@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere, hasUsableAnswerWhere, type PlanGatedUser } from "@/lib/plan";
 import type { EvidenceCitationDisplay } from "@/components/AnswerExplanation";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
 import type { HighlightRecord } from "@/components/HighlightableMarkdown";
 
 export type Choice = "A" | "B" | "C" | "D";
@@ -19,6 +20,8 @@ export type QuestionPayload = {
   imageUrl: string | null;
   imageAlt: string | null;
   videoUrl: string | null;
+  /** Topic not in Miller 10: the stem shows a notice and every option is accepted. */
+  notInEdition: boolean;
   answer: {
     correctAnswer: Choice;
     /** Additional choices that an admin has marked as also accepted (excludes the primary correctAnswer). */
@@ -247,9 +250,10 @@ async function hydrateQuestionsByIds(args: {
         imageUrl: q.imageUrl,
         imageAlt: q.imageAlt,
         videoUrl: q.videoUrl,
+        notInEdition: q.notInEdition,
         answer: {
           correctAnswer: (g?.correctAnswer ?? q.correctAnswer!) as Choice,
-          acceptedAnswers: (q.acceptedAnswers ?? []) as Choice[],
+          acceptedAnswers: effectiveAcceptedAnswers(q),
           explanation: g ? (ansFields.explanation || g.explanation) : "",
           whyOthersWrong: g ? (ansFields.whyOthersWrong || g.whyOthersWrong) : "",
           evidenceCitations: g

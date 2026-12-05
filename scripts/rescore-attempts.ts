@@ -11,27 +11,32 @@
  * Effective answer set per question:
  *   primary = geminiAnswer.correctAnswer ?? question.correctAnswer
  *   accepted = primary ∪ question.acceptedAnswers
+ *   (Question.notInEdition: every option is accepted — the topic is not in Miller 10)
  * An attempt is correct iff its `chosen` is in that set. Questions with no known
  * answer (primary === null) are skipped — their attempts keep their original
  * scoring.
  *
- * Run with:  npx tsx scripts/rescore-attempts.ts [--dry]
- *   --dry  Report how many attempts would flip, without writing.
+ * Run with:  npx tsx scripts/rescore-attempts.ts [--dry] [--not-in-edition]
+ *   --dry             Report how many attempts would flip, without writing.
+ *   --not-in-edition  Only rescore questions flagged notInEdition.
  */
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
 const DRY_RUN = process.argv.includes("--dry");
+const ONLY_NOT_IN_EDITION = process.argv.includes("--not-in-edition");
 
 type Choice = "A" | "B" | "C" | "D";
 
 async function main() {
   const questions = await prisma.question.findMany({
+    where: ONLY_NOT_IN_EDITION ? { notInEdition: true } : undefined,
     select: {
       id: true,
       correctAnswer: true,
       acceptedAnswers: true,
+      notInEdition: true,
       geminiAnswer: { select: { correctAnswer: true } },
     },
   });
@@ -48,9 +53,9 @@ async function main() {
       continue;
     }
     scanned++;
-    const acceptedList = Array.from(
-      new Set<Choice>([primary as Choice, ...(q.acceptedAnswers as Choice[])]),
-    );
+    const acceptedList: Choice[] = q.notInEdition
+      ? ["A", "B", "C", "D"]
+      : Array.from(new Set<Choice>([primary as Choice, ...(q.acceptedAnswers as Choice[])]));
 
     if (DRY_RUN) {
       const [toCorrect, toWrong] = await Promise.all([

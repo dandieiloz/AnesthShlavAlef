@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { getPublishConfidenceThreshold } from "@/lib/publish-threshold";
 import { getAutoHiddenQuestionIds } from "@/lib/auto-hide-threshold";
 import { cached, invalidate } from "@/lib/ttl-cache";
+import { learnerVisibleWhere, NOT_AUTO_DISABLED_WHERE, autoDisableReasons } from "@/lib/question-availability";
 
 const NULL_SOURCE_SENTINEL = "__NULL__";
 
@@ -45,39 +46,30 @@ export function invalidateDemoAllowedSources() {
  * DEMO users only see questions whose `source` is in the allowlist.
  * ADMIN and PAID users get an empty fragment (no restriction).
  */
-export async function questionAccessWhere(user: PlanGatedUser) {
-  // Disabled questions are excluded from all question pools/listings for
-  // everyone, admins included (admins bypass only the publish/source gates).
-  if (user.role === "ADMIN") return { disabled: false };
-  // Non-admin users never see disabled questions.
-  const baseGate: Record<string, unknown> = { disabled: false };
-  // Publish gate: confidence >= configured threshold OR admin manually approved the answer.
+export async function questionAccessWhere(user: PlanGatedUser): Promise<Prisma.QuestionWhereInput> {
+  // Disabled and auto-disabled questions (no generated answer / figure never
+  // attached) are excluded from all question pools for everyone, admins
+  // included; admins bypass only the publish/auto-hide/source gates.
+  // Rules live in lib/question-availability.ts.
+  if (user.role === "ADMIN") return { disabled: false, AND: [NOT_AUTO_DISABLED_WHERE] };
   // Settings and the hidden list are cached, and loaded in parallel on a miss.
   const [threshold, hiddenIds] = await Promise.all([getPublishConfidenceThreshold(), getAutoHiddenQuestionIds()]);
-  const publishGate: Record<string, unknown> = {
-    OR: [
-      { adminApproved: true },
-      { geminiAnswer: { is: { confidence: { gte: threshold } } } },
-    ],
-  };
-  // Auto-hide gate: questions with enough attempts AND a low correct-answer ratio
-  // are hidden (likely a bad answer key), unless an admin manually approved them.
-  const gates: Array<Record<string, unknown>> = [publishGate];
-  if (hiddenIds.length > 0) {
-    gates.push({ OR: [{ adminApproved: true }, { id: { notIn: hiddenIds } }] });
-  }
-  if (user.plan === "PAID") {
-    return { ...baseGate, AND: gates };
-  }
-  const { sources, allowNullSource } = await getDemoAllowedSources();
-  if (sources.length === 0 && !allowNullSource) {
+  const visible = learnerVisibleWhere(threshold, hiddenIds);
+  if (user.plan === "PAID") return visible;
+  const demo = await getDemoAllowedSources();
+  if (demo.sources.length === 0 && !demo.allowNullSource) {
     return { id: -1 };
   }
-  const or: Array<Record<string, unknown>> = [];
+  return { AND: [visible, demoSourceWhere(demo)] };
+}
+
+/** Prisma `where` for the demo-plan source allowlist. */
+export function demoSourceWhere({ sources, allowNullSource }: DemoAllowedConfig): Prisma.QuestionWhereInput {
+  const or: Prisma.QuestionWhereInput[] = [];
   if (sources.length > 0) or.push({ source: { in: sources } });
   if (allowNullSource) or.push({ source: null });
-  const sourceGate = or.length === 1 ? or[0] : { OR: or };
-  return { ...baseGate, ...sourceGate, AND: gates };
+  if (or.length === 0) return { id: -1 };
+  return or.length === 1 ? or[0] : { OR: or };
 }
 
 /**
@@ -109,7 +101,11 @@ export async function assertCanAccessQuestion(user: PlanGatedUser, questionId: n
         source: true,
         disabled: true,
         adminApproved: true,
-        geminiAnswer: { select: { confidence: true } },
+        notInEdition: true,
+        missingImage: true,
+        imageUrl: true,
+        imageNotNeeded: true,
+        geminiAnswer: { select: { confidence: true, insufficientEvidence: true } },
       },
     }),
     getPublishConfidenceThreshold(),
@@ -118,7 +114,14 @@ export async function assertCanAccessQuestion(user: PlanGatedUser, questionId: n
   ]);
   if (!q) notFound();
   if (q.disabled) notFound();
-  if (!q.adminApproved) {
+  const autoDisabled = autoDisableReasons({
+    ...q,
+    hasAnswer: q.geminiAnswer !== null,
+    insufficientEvidence: q.geminiAnswer?.insufficientEvidence ?? false,
+  });
+  if (autoDisabled.length > 0) notFound();
+  // notInEdition questions skip the publish and auto-hide gates: every option counts as correct.
+  if (!q.adminApproved && !q.notInEdition) {
     // Publish gate: must be admin-approved OR have an answer at/above threshold.
     const conf = q.geminiAnswer?.confidence ?? null;
     if (conf === null || conf < threshold) notFound();

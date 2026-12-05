@@ -25,6 +25,7 @@ import { getTranslatedFields } from "@/lib/translate";
 import { assertCanAccessQuestion } from "@/lib/plan";
 import { getAnswerDistribution } from "@/lib/answer-distribution";
 import { QuestionStem } from "@/components/QuestionStem";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
 
@@ -150,7 +151,7 @@ export default async function HistoryQuestionPage({
             </div>
           </div>
 
-          <QuestionStem stem={qT.stem} className="text-base font-medium leading-relaxed" />
+          <QuestionStem stem={qT.stem} notInEdition={question.notInEdition} className="text-base font-medium leading-relaxed" />
 
           <QuestionImage url={question.imageUrl} alt={question.imageAlt} />
           <QuestionVideo url={question.videoUrl} />
@@ -158,7 +159,7 @@ export default async function HistoryQuestionPage({
           <RetestOptions
             questionId={question.id}
             dir={contentDir}
-            correctKeys={[...new Set([correctAnswer, ...question.acceptedAnswers].filter((k): k is "A" | "B" | "C" | "D" => !!k))]}
+            correctKeys={[...new Set([correctAnswer, ...effectiveAcceptedAnswers(question)].filter((k): k is "A" | "B" | "C" | "D" => !!k))]}
             options={OPTION_KEYS.map((k, idx) => ({ key: k, letter: letters[idx], text: optionTexts[idx] }))}
             labels={{
               pickAnswer: tm.pickAnswer,
@@ -179,7 +180,7 @@ export default async function HistoryQuestionPage({
                   evidenceCitations={question.geminiAnswer.evidenceCitations as EvidenceCitationDisplay[] | null}
                   whyOthersWrong={question.geminiAnswer.whyOthersWrong}
                   correctAnswer={question.geminiAnswer.correctAnswer}
-                  acceptedAnswers={question.acceptedAnswers}
+                  acceptedAnswers={effectiveAcceptedAnswers(question)}
                   userChoice={attempts[0]?.chosen ?? undefined}
                   options={[
                     { key: "A", text: question.optionA },

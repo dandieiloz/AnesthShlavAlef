@@ -20,13 +20,18 @@ export function DisableQuestionButton({
         });
       }}
       disabled={pending}
+      title={
+        disabled
+          ? "השאלה הושבתה ידנית. לחיצה תבטל את ההשבתה (היא עדיין כפופה לשאר כללי הפרסום)."
+          : "מסתיר את השאלה מכל הלומדים, בלי קשר לשאר הכללים. ניתן לבטל בכל עת."
+      }
       className={
         disabled
           ? "rounded border border-emerald-300 px-3 py-1 text-sm text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
           : "rounded border border-amber-300 px-3 py-1 text-sm text-amber-700 hover:bg-amber-50 disabled:opacity-50"
       }
     >
-      {pending ? "..." : disabled ? "הפעל שאלה" : "השבת שאלה"}
+      {pending ? "..." : disabled ? "בטל השבתה ידנית" : "השבת ידנית (הסתר מלומדים)"}
     </button>
   );
 }

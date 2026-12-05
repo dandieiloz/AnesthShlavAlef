@@ -14,7 +14,7 @@ const OPTION_KEYS = ["A", "B", "C", "D"] as const;
 export function ForumQuestionView({ data }: { data: Data }) {
   return (
     <div className="space-y-3" dir={data.locale === "he" ? "rtl" : "ltr"}>
-      <QuestionStem stem={data.stem} className="text-base font-semibold leading-snug" />
+      <QuestionStem stem={data.stem} notInEdition={data.notInEdition} className="text-base font-semibold leading-snug" />
 
       <QuestionImage url={data.imageUrl} alt={data.imageAlt} />
       <QuestionVideo url={data.videoUrl} />

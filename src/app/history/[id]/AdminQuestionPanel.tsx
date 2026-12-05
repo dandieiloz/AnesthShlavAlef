@@ -33,6 +33,8 @@ import { QuestionImage } from "@/components/QuestionImage";
 import { QuestionVideo } from "@/components/QuestionVideo";
 import { updateQuestionImageAction, updateQuestionVideoAction } from "@/app/admin/new-question/actions";
 import { getPublishConfidenceThreshold } from "@/lib/publish-threshold";
+import { getAutoHiddenQuestionIds } from "@/lib/auto-hide-threshold";
+import { questionVisibility, AUTO_DISABLE_LABEL } from "@/lib/question-availability";
 
 export async function AdminQuestionPanel({
   questionId,
@@ -110,7 +112,29 @@ export async function AdminQuestionPanel({
   // Show the approve toggle only when manual approval matters: either the answer is
   // below threshold (and admin can publish it), or it is already manually approved (so
   // admin can revoke). If the answer already meets the threshold, the button is hidden.
-  const showApproveButton = q.adminApproved || !meetsThreshold;
+  const showApproveButton =
+    q.adminApproved || !meetsThreshold || (q.geminiAnswer?.insufficientEvidence ?? false);
+
+  const autoHiddenIds = await getAutoHiddenQuestionIds();
+  const vis = questionVisibility(
+    {
+      ...q,
+      confidence: answerConfidence,
+      hasAnswer: q.geminiAnswer !== null,
+      insufficientEvidence: q.geminiAnswer?.insufficientEvidence ?? false,
+    },
+    { threshold: publishThreshold, autoHidden: autoHiddenIds.includes(q.id) },
+  );
+  // Every reason the question is hidden from learners, in gate order.
+  const hiddenReasons: string[] = [];
+  if (vis.disabled) hiddenReasons.push("הושבתה ידנית על ידי מנהל");
+  for (const r of vis.autoDisabled) hiddenReasons.push(`הושבתה אוטומטית: ${AUTO_DISABLE_LABEL[r]}`);
+  if (vis.belowThreshold) {
+    hiddenReasons.push(
+      `ביטחון ההסבר (${answerConfidence === null ? "—" : Math.round(answerConfidence * 100) + "%"}) מתחת לסף הפרסום (${Math.round(publishThreshold * 100)}%)`,
+    );
+  }
+  if (vis.autoHidden) hiddenReasons.push("הוסתרה אוטומטית: אחוז הצלחה נמוך");
 
   return (
     <div className="mt-8 rounded-lg border-2 border-dashed border-amber-300 bg-amber-50/40 p-4 dark:border-amber-700 dark:bg-amber-950/10">
@@ -129,12 +153,43 @@ export async function AdminQuestionPanel({
         </Link>
       </div>
 
+      <div
+        className={`mt-2 rounded-lg border-2 p-3 text-sm ${
+          vis.visible
+            ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-100"
+            : "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-700 dark:bg-rose-950/30 dark:text-rose-100"
+        }`}
+      >
+        <div className="font-bold">
+          {vis.visible ? "✅ גלויה ללומדים" : "⛔ מוסתרת מהלומדים"}
+        </div>
+        {vis.visible ? (
+          <p className="mt-0.5 text-xs">
+            {q.adminApproved
+              ? "מוצגת כי אושרה ידנית (עוקפת את סף הביטחון ואת ההסתרה האוטומטית)."
+              : q.notInEdition
+                ? "מוצגת עם הודעה שהנושא אינו ב-Miller 10, וכל התשובות נחשבות נכונות."
+                : "עוברת את כל כללי הפרסום."}{" "}
+            משתמשי דמו רואים אותה רק אם המקור שלה ברשימת הדמו.
+          </p>
+        ) : (
+          <ul className="mt-1 list-disc ps-5 text-xs">
+            {hiddenReasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        )}
+        {q.notInEdition && !vis.visible && (
+          <p className="mt-1 text-xs">כשתוצג: עם הודעה שהנושא אינו ב-Miller 10, וכל התשובות ייחשבו נכונות.</p>
+        )}
+      </div>
+
       <div className="flex items-center justify-between mt-2">
         <h2 className="text-xl font-bold">שאלה #{q.id}</h2>
         <div className="flex items-center gap-2">
           {q.disabled ? (
             <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-              מושבתת
+              מושבתת ידנית
             </span>
           ) : null}
           {q.notInEdition ? (

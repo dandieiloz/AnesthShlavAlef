@@ -4,11 +4,22 @@ import { HOSPITALS, OFFICIAL_EXAM_SOURCE, UNKNOWN_SOURCE } from "@/lib/hospitals
 import { AdminNav } from "../AdminNav";
 import { DemoPlanClient, type SourceRow } from "./DemoPlanClient";
 import { NULL_SOURCE_SENTINEL } from "@/lib/plan";
+import { learnerVisibleWhere } from "@/lib/question-availability";
+import { getPublishConfidenceThreshold } from "@/lib/publish-threshold";
+import { getAutoHiddenQuestionIds } from "@/lib/auto-hide-threshold";
 
 export const dynamic = "force-dynamic";
 
 export default async function DemoPlanPage() {
   await requireAdmin();
+
+  // Count only questions a learner can actually see (same gate as lib/plan.ts),
+  // so the totals here match "זמינות ללומדים" on /admin/questions.
+  const [threshold, hiddenIds] = await Promise.all([
+    getPublishConfidenceThreshold(),
+    getAutoHiddenQuestionIds(),
+  ]);
+  const visible = learnerVisibleWhere(threshold, hiddenIds);
 
   const [allowedRows, demoUserCount, sourceCounts, nullSourceCount] = await Promise.all([
     db.demoAllowedSource.findMany({ select: { source: true } }),
@@ -16,9 +27,9 @@ export default async function DemoPlanPage() {
     db.question.groupBy({
       by: ["source"],
       _count: { _all: true },
-      where: { source: { not: null } },
+      where: { AND: [visible, { source: { not: null } }] },
     }),
-    db.question.count({ where: { source: null } }),
+    db.question.count({ where: { AND: [visible, { source: null }] } }),
   ]);
 
   const allowedSet = new Set(allowedRows.map((r) => r.source));

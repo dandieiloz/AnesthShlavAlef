@@ -18,6 +18,8 @@ import type { Locale } from "@/lib/locale";
 import { getDictionary } from "@/lib/i18n";
 import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere, type PlanGatedUser } from "@/lib/plan";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
+import { NotInEditionNotice } from "@/components/QuestionStem";
 import { getAnswerDistributions } from "@/lib/answer-distribution";
 
 const OPTION_KEYS = ["A", "B", "C", "D"] as const;
@@ -69,6 +71,7 @@ export async function SavedView({
             optionD: true,
             correctAnswer: true,
             acceptedAnswers: true,
+          notInEdition: true,
             imageUrl: true,
             imageAlt: true,
             videoUrl: true,
@@ -121,6 +124,7 @@ export async function SavedView({
           optionD: true,
           correctAnswer: true,
           acceptedAnswers: true,
+          notInEdition: true,
           imageUrl: true,
           imageAlt: true,
           videoUrl: true,
@@ -238,6 +242,7 @@ export async function SavedView({
                             <span className="text-xs text-muted-foreground shrink-0">· {q.source}</span>
                           )}
                         </div>
+                        {q.notInEdition && <NotInEditionNotice dir={contentDir} />}
                         <p className="text-sm font-medium leading-relaxed whitespace-pre-line" data-search-highlight>
                           {qT.stem}
                         </p>
@@ -260,7 +265,7 @@ export async function SavedView({
                     <RetestOptions
                       questionId={q.id}
                       dir={contentDir}
-                      correctKeys={[...new Set([correctAnswer, ...q.acceptedAnswers].filter((k): k is "A" | "B" | "C" | "D" => !!k))]}
+                      correctKeys={[...new Set([correctAnswer, ...effectiveAcceptedAnswers(q)].filter((k): k is "A" | "B" | "C" | "D" => !!k))]}
                       options={OPTION_KEYS.map((k, idx) => ({ key: k, letter: letters[idx], text: optionTexts[idx] }))}
                       labels={retestLabels}
                     >
@@ -278,7 +283,7 @@ export async function SavedView({
                                 evidenceCitations={q.geminiAnswer.evidenceCitations as EvidenceCitationDisplay[] | null}
                                 whyOthersWrong={q.geminiAnswer.whyOthersWrong}
                                 correctAnswer={q.geminiAnswer.correctAnswer}
-                                acceptedAnswers={q.acceptedAnswers}
+                                acceptedAnswers={effectiveAcceptedAnswers(q)}
                                 options={[
                                   { key: "A", text: q.optionA },
                                   { key: "B", text: q.optionB },

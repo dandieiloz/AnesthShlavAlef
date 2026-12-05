@@ -9,6 +9,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getLocale, getContentLocale } from "@/lib/locale";
 import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere } from "@/lib/plan";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
 import { getAnswerDistribution } from "@/lib/answer-distribution";
 import type { EvidenceCitationDisplay } from "@/components/AnswerExplanation";
 import type { HighlightRecord } from "@/components/HighlightableMarkdown";
@@ -44,6 +45,7 @@ export type ForumQuestionView = {
   rawOptions: [string, string, string, string];
   correctAnswer: "A" | "B" | "C" | "D";
   acceptedAnswers: ("A" | "B" | "C" | "D")[];
+  notInEdition: boolean;
   imageUrl: string | null;
   imageAlt: string | null;
   videoUrl: string | null;
@@ -117,7 +119,8 @@ export async function loadThreadQuestionAction(questionId: number): Promise<Foru
     optionTexts: [qT.optionA, qT.optionB, qT.optionC, qT.optionD],
     rawOptions: [question.optionA, question.optionB, question.optionC, question.optionD],
     correctAnswer: correctAnswer as "A" | "B" | "C" | "D",
-    acceptedAnswers: question.acceptedAnswers as ("A" | "B" | "C" | "D")[],
+    acceptedAnswers: effectiveAcceptedAnswers(question),
+    notInEdition: question.notInEdition,
     imageUrl: question.imageUrl,
     imageAlt: question.imageAlt,
     videoUrl: question.videoUrl,

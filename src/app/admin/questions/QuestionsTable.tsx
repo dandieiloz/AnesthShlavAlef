@@ -8,6 +8,7 @@ import { GroupCombobox } from "@/components/GroupCombobox";
 import { YearCombobox } from "@/components/YearCombobox";
 import { batchUpdateSourceAction, batchDeleteQuestionsAction, batchTranslateMissingAction, batchSetDisabledAction, batchSetAdminApprovedAction, setQuestionAdminApprovedAction } from "./actions";
 import { enqueueRegenerationBatchAction } from "../queue/actions";
+import { AUTO_DISABLE_LABEL, type AutoDisableReason } from "@/lib/question-availability";
 
 export type QuestionRow = {
   id: number;
@@ -24,6 +25,12 @@ export type QuestionRow = {
   autoHidden: boolean;
   /** Admin manually approved — overrides the publish/auto-hide gates so learners always see it. */
   adminApproved: boolean;
+  /** Why the question is auto-disabled (computed, never stored). Empty when it isn't, or when disabled by hand. */
+  autoDisabled: AutoDisableReason[];
+  /** Topic not in Miller 10: shown to learners with every option accepted. */
+  notInEdition: boolean;
+  /** Passes every learner gate (before the demo source allowlist). */
+  visibleToLearners: boolean;
   /** Primary correct answer (A/B/C/D), or null when not yet set. */
   correctAnswer: "A" | "B" | "C" | "D" | null;
   /** Where the displayed answer comes from: Gemini-generated, admin-set, or none. */
@@ -647,7 +654,7 @@ export function QuestionsTable({
                     ? "bg-blue-50 dark:bg-blue-950/20"
                     : q.disabled
                       ? "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/20 dark:hover:bg-amber-950/30"
-                      : q.belowThreshold || q.autoHidden
+                      : !q.visibleToLearners
                         ? "bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/20 dark:hover:bg-rose-950/30"
                         : "hover:bg-muted/30"
                 }`}
@@ -673,7 +680,32 @@ export function QuestionsTable({
                     </div>
                     {q.disabled ? (
                       <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-                        מושבתת
+                        מושבתת ידנית
+                      </span>
+                    ) : null}
+                    {!q.disabled && q.visibleToLearners ? (
+                      <span
+                        className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
+                        title="גלויה ללומדים (בכפוף לרשימת המקורות של משתמשי דמו)"
+                      >
+                        גלויה
+                      </span>
+                    ) : null}
+                    {q.autoDisabled.map((r) => (
+                      <span
+                        key={r}
+                        className="shrink-0 rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-medium text-orange-800 dark:bg-orange-900/40 dark:text-orange-200"
+                        title="הושבתה אוטומטית — תחזור לבד כשהבעיה תיפתר (חולל הסבר / הועלה איור / הסבר עם ראיות)"
+                      >
+                        הושבתה: {AUTO_DISABLE_LABEL[r]}
+                      </span>
+                    ))}
+                    {q.notInEdition ? (
+                      <span
+                        className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-800 dark:bg-violet-900/40 dark:text-violet-200"
+                        title="הנושא לא נמצא ב-Miller 10 — מוצגת ללומדים עם הודעה, וכל התשובות נחשבות נכונות"
+                      >
+                        לא ב-Miller 10
                       </span>
                     ) : null}
                     {!q.disabled && q.belowThreshold ? (

@@ -8,6 +8,14 @@ import { getPublishConfidenceThreshold } from "@/lib/publish-threshold";
 import { getAutoHideConfig, getAutoHiddenQuestionIds } from "@/lib/auto-hide-threshold";
 import { Suspense } from "react";
 import { AdminNav } from "../AdminNav";
+import {
+  AUTO_DISABLED_WHERE,
+  MISSING_IMAGE_WHERE,
+  INSUFFICIENT_EVIDENCE_WHERE,
+  NOT_AUTO_DISABLED_WHERE,
+  learnerVisibleWhere,
+  questionVisibility,
+} from "@/lib/question-availability";
 
 const PAGE_SIZE = 100;
 const NULL_SOURCE_FILTER = "__NULL_SOURCE__";
@@ -101,10 +109,33 @@ export default async function AdminQuestionsPage({
     where.geminiAnswer = hasAnswerFilter ? { is: answerIs } : { isNot: null };
   }
 
+  // Learner-visibility gates (do NOT set `disabled`); rules in lib/question-availability.ts.
+  const publishThreshold = await getPublishConfidenceThreshold();
+  const autoHideConfig = await getAutoHideConfig();
+  const autoHiddenIds = await getAutoHiddenQuestionIds(autoHideConfig);
+  const autoHiddenSet = new Set(autoHiddenIds);
+  const visibleWhere = learnerVisibleWhere(publishThreshold, autoHiddenIds);
+
+  // Status filters that need a compound condition go through AND so they
+  // never clobber the source filter's own AND.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const statusAnd: any[] = [];
   if (sp.status === "disabled") where.disabled = true;
   else if (sp.status === "all") {
     // no filter
-  } else where.disabled = false; // default: active only
+  } else if (sp.status === "visible") statusAnd.push(visibleWhere);
+  else if (sp.status === "hidden") {
+    where.disabled = false;
+    statusAnd.push({ NOT: visibleWhere });
+  } else if (sp.status === "auto-disabled") {
+    where.disabled = false;
+    statusAnd.push(AUTO_DISABLED_WHERE);
+  } else if (sp.status === "missing-image") {
+    where.disabled = false;
+    statusAnd.push(MISSING_IMAGE_WHERE);
+  } else if (sp.status === "not-in-edition") where.notInEdition = true;
+  else where.disabled = false; // default: active only
+  if (statusAnd.length) where.AND = [...(where.AND ?? []), ...statusAnd];
 
   if (sp.chapter?.trim()) {
     const chapterNum = Number(sp.chapter.trim());
@@ -149,6 +180,10 @@ export default async function AdminQuestionsPage({
     source: true,
     disabled: true,
     adminApproved: true,
+    notInEdition: true,
+    missingImage: true,
+    imageUrl: true,
+    imageNotNeeded: true,
     correctAnswer: true,
     acceptedAnswers: true,
     createdAt: true,
@@ -307,23 +342,22 @@ export default async function AdminQuestionsPage({
     attemptCorrectRows.map((r) => [r.questionId, r._count._all]),
   );
 
-  // Learner-visibility gates (do NOT set `disabled`): a question is filtered out
-  // of the learner-facing pool when it is neither disabled nor admin-approved and
-  // either its answer confidence is below the publish threshold (סף) or it falls
-  // under the auto-hide performance rule.
-  const publishThreshold = await getPublishConfidenceThreshold();
-  const autoHideConfig = await getAutoHideConfig();
-  const autoHiddenIds = await getAutoHiddenQuestionIds(autoHideConfig);
-  const autoHiddenSet = new Set(autoHiddenIds);
-
   const rows: QuestionRow[] = questions.map((q) => {
     const attemptCount = attemptCountMap.get(q.id) ?? 0;
     const correctCount = correctCountMap.get(q.id) ?? 0;
     const confidence = q.geminiAnswer?.confidence ?? null;
-    const exemptFromGates = q.disabled || q.adminApproved;
-    const belowThreshold =
-      !exemptFromGates && (confidence === null || confidence < publishThreshold);
-    const autoHidden = !exemptFromGates && autoHiddenSet.has(q.id);
+    const vis = questionVisibility(
+      {
+        ...q,
+        confidence,
+        hasAnswer: q.geminiAnswer !== null,
+        insufficientEvidence: q.geminiAnswer?.insufficientEvidence ?? false,
+      },
+      { threshold: publishThreshold, autoHidden: autoHiddenSet.has(q.id) },
+    );
+    // Show only the reasons that actually hide it: a manually disabled or
+    // auto-disabled question isn't additionally "below threshold".
+    const gatedOut = q.disabled || vis.autoDisabled.length > 0;
     return {
       id: q.id,
       stem: q.stem,
@@ -343,8 +377,11 @@ export default async function AdminQuestionsPage({
           : null,
       acceptedAnswersCount: q.acceptedAnswers.length,
       confidence,
-      belowThreshold,
-      autoHidden,
+      belowThreshold: !gatedOut && vis.belowThreshold,
+      autoHidden: !gatedOut && vis.autoHidden,
+      autoDisabled: q.disabled ? [] : vis.autoDisabled,
+      notInEdition: q.notInEdition,
+      visibleToLearners: vis.visible,
       adminApproved: q.adminApproved,
       escalated: q.geminiAnswer?.escalated ?? null,
       insufficientEvidence: q.geminiAnswer?.insufficientEvidence ?? null,
@@ -366,38 +403,43 @@ export default async function AdminQuestionsPage({
   // learners (excludes admin-approved and already-disabled questions, which the
   // gates never hide). publishThreshold / autoHideConfig / autoHiddenIds are
   // computed above for per-row gate flags.
-  const [publishFilteredCount, autoHideFilteredCount, availableToUsersCount] = await Promise.all([
+  // Gate counts exclude questions already hidden by an earlier gate (disabled,
+  // auto-disabled) and those exempt from it (approved, notInEdition).
+  const gateable = {
+    disabled: false,
+    adminApproved: false,
+    notInEdition: false,
+    AND: [NOT_AUTO_DISABLED_WHERE],
+  };
+  const [
+    publishFilteredCount,
+    autoHideFilteredCount,
+    availableToUsersCount,
+    totalQuestions,
+    manuallyDisabledCount,
+    noAnswerCount,
+    missingImageCount,
+    insufficientEvidenceCount,
+    notInEditionCount,
+  ] = await Promise.all([
     db.question.count({
       where: {
-        disabled: false,
-        adminApproved: false,
+        ...gateable,
         NOT: { geminiAnswer: { is: { confidence: { gte: publishThreshold } } } },
       },
     }),
     autoHiddenIds.length
-      ? db.question.count({
-          where: { disabled: false, adminApproved: false, id: { in: autoHiddenIds } },
-        })
+      ? db.question.count({ where: { ...gateable, id: { in: autoHiddenIds } } })
       : Promise.resolve(0),
-    // Questions actually visible to learners: not disabled AND pass the publish
-    // gate AND (admin-approved OR not auto-hidden). Mirrors the learner gate in
-    // lib/plan.ts.
-    db.question.count({
-      where: {
-        disabled: false,
-        AND: [
-          {
-            OR: [
-              { adminApproved: true },
-              { geminiAnswer: { is: { confidence: { gte: publishThreshold } } } },
-            ],
-          },
-          ...(autoHiddenIds.length
-            ? [{ OR: [{ adminApproved: true }, { id: { notIn: autoHiddenIds } }] }]
-            : []),
-        ],
-      },
-    }),
+    // Questions actually visible to learners — the same where as the learner gate.
+    db.question.count({ where: visibleWhere }),
+    db.question.count(),
+    db.question.count({ where: { disabled: true } }),
+    // Auto-disable reasons can overlap; each counts questions with that reason.
+    db.question.count({ where: { disabled: false, geminiAnswer: { is: null } } }),
+    db.question.count({ where: { disabled: false, ...MISSING_IMAGE_WHERE } }),
+    db.question.count({ where: { disabled: false, ...INSUFFICIENT_EVIDENCE_WHERE } }),
+    db.question.count({ where: { disabled: false, notInEdition: true } }),
   ]);
 
   return (
@@ -426,6 +468,20 @@ export default async function AdminQuestionsPage({
         </div>
       </div>
 
+      <VisibilityBreakdown
+        items={[
+          { label: "סה״כ שאלות", value: totalQuestions, href: "?status=all", tone: "slate" },
+          { label: "זמינות ללומדים", value: availableToUsersCount, href: "?status=visible", tone: "emerald" },
+          { label: "מושבתות ידנית", value: manuallyDisabledCount, href: "?status=disabled", tone: "amber" },
+          { label: "הושבתו אוטומטית: ללא הסבר שחולל", value: noAnswerCount, href: "?status=auto-disabled&hasExplanation=no", tone: "orange" },
+          { label: "הושבתו אוטומטית: מפנות לאיור שלא צורף", value: missingImageCount, href: "?status=missing-image", tone: "orange" },
+          { label: "הושבתו אוטומטית: ראיות לא מספיקות בספר", value: insufficientEvidenceCount, href: "?status=auto-disabled&insufficient=yes", tone: "orange" },
+          { label: "מתחת לסף הביטחון", value: publishFilteredCount, href: "?status=hidden", tone: "rose" },
+          { label: "הוסתרו אוטומטית (אחוז הצלחה נמוך)", value: autoHideFilteredCount, href: "?status=hidden", tone: "rose" },
+          { label: "לא ב-Miller 10 (כל התשובות נכונות)", value: notInEditionCount, href: "?status=not-in-edition", tone: "violet" },
+        ]}
+      />
+
       <div className="grid gap-4 md:grid-cols-2">
         <PublishThresholdControl
           initialThreshold={publishThreshold}
@@ -452,6 +508,39 @@ export default async function AdminQuestionsPage({
       </div>
 
       <QuestionsTable questions={rows} sort={sort} order={order} />
+    </div>
+  );
+}
+
+const TONE_CLASS = {
+  slate: "text-foreground",
+  emerald: "text-emerald-700 dark:text-emerald-300",
+  amber: "text-amber-700 dark:text-amber-300",
+  orange: "text-orange-700 dark:text-orange-300",
+  rose: "text-rose-700 dark:text-rose-300",
+  violet: "text-violet-700 dark:text-violet-300",
+} as const;
+
+/** Where every question stands with respect to the learner gates. */
+function VisibilityBreakdown({
+  items,
+}: {
+  items: { label: string; value: number; href: string; tone: keyof typeof TONE_CLASS }[];
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      {items.map((it) => (
+        <a
+          key={it.label}
+          href={`/admin/questions${it.href}`}
+          className="rounded border bg-card p-2.5 transition-colors hover:bg-muted/50"
+        >
+          <div className={`text-xl font-bold tabular-nums ${TONE_CLASS[it.tone]}`}>
+            {it.value.toLocaleString("he-IL")}
+          </div>
+          <div className="mt-0.5 text-[11px] leading-tight text-muted-foreground">{it.label}</div>
+        </a>
+      ))}
     </div>
   );
 }

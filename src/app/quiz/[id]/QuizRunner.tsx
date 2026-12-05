@@ -1090,7 +1090,7 @@ export function QuizRunner(props: Props) {
         {/* Question card */}
         <Card>
           <CardContent className="pt-6 space-y-5">
-            <QuestionStem stem={display.stem} className="font-display text-lg leading-relaxed" />
+            <QuestionStem stem={display.stem} notInEdition={display.notInEdition} className="font-display text-lg leading-relaxed" />
             <QuestionImage url={display.imageUrl} alt={display.imageAlt} />
             <QuestionVideo url={display.videoUrl} />
             {display.source && (

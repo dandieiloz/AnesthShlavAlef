@@ -30,6 +30,8 @@ import { getLocale, getContentLocale } from "@/lib/locale";
 import { getDictionary } from "@/lib/i18n";
 import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere } from "@/lib/plan";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
+import { NotInEditionNotice } from "@/components/QuestionStem";
 import { getAnswerDistributions } from "@/lib/answer-distribution";
 import { QuizResultSummary, groupResultsByChapter } from "@/components/quizzes/QuizResultSummary";
 import { ReviewFilterBar, type ReviewFilter } from "./ReviewFilterBar";
@@ -330,6 +332,7 @@ export default async function QuizReviewPage({
 
                 <CardContent className="px-5 pb-5 space-y-4">
                   {/* Question stem */}
+                  {q.notInEdition && <NotInEditionNotice dir={contentLocale === "he" ? "rtl" : "ltr"} />}
                   <p className="font-display text-base leading-relaxed whitespace-pre-line">{qT.stem}</p>
                   <QuestionImage url={q.imageUrl} alt={q.imageAlt} />
                   <QuestionVideo url={q.videoUrl} />
@@ -341,7 +344,7 @@ export default async function QuizReviewPage({
                       const isChosen = attempt.chosen === k;
                       const isCorrectAnswer =
                         (q.geminiAnswer?.correctAnswer ?? q.correctAnswer) === k ||
-                        q.acceptedAnswers.includes(k);
+                        effectiveAcceptedAnswers(q).includes(k);
                       const isEliminated = attempt.eliminated.includes(k);
 
                       let rowClass =
@@ -399,7 +402,7 @@ export default async function QuizReviewPage({
                             evidenceCitations={q.geminiAnswer.evidenceCitations as EvidenceCitationDisplay[] | null}
                             whyOthersWrong={q.geminiAnswer.whyOthersWrong}
                             correctAnswer={q.geminiAnswer.correctAnswer}
-                            acceptedAnswers={q.acceptedAnswers}
+                            acceptedAnswers={effectiveAcceptedAnswers(q)}
                             userChoice={attempt?.chosen ?? undefined}
                             options={[
                               { key: "A", text: q.optionA },

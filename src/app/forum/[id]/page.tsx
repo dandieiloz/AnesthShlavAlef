@@ -21,6 +21,7 @@ import { DeleteThreadButton } from "../DeleteThreadButton";
 import { ArrowRight, FileQuestion, MessageSquare, BookOpen, CheckCircle2 } from "lucide-react";
 import { textDir } from "@/lib/text-dir";
 import { QuestionStem } from "@/components/QuestionStem";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
 
 export const metadata: Metadata = {
   title: "חדר מתמחים",
@@ -102,7 +103,7 @@ export default async function ForumThreadPage({
                 <FileQuestion className="h-3 w-3" />
                 {t.questionBadge}
               </Badge>
-              <QuestionStem stem={questionView?.qT.stem ?? thread.question?.stem ?? ""} className="text-base font-semibold leading-snug" />
+              <QuestionStem stem={questionView?.qT.stem ?? thread.question?.stem ?? ""} notInEdition={questionView?.question?.notInEdition ?? false} className="text-base font-semibold leading-snug" />
 
               {questionView ? (
                 <>
@@ -116,7 +117,7 @@ export default async function ForumThreadPage({
                         questionView!.question.geminiAnswer?.correctAnswer ??
                         questionView!.question.correctAnswer;
                       const isCorrect =
-                        correctAnswer === k || questionView!.question.acceptedAnswers.includes(k);
+                        correctAnswer === k || effectiveAcceptedAnswers(questionView!.question).includes(k);
                       const optionTexts = [
                         questionView!.qT.optionA,
                         questionView!.qT.optionB,
@@ -161,7 +162,7 @@ export default async function ForumThreadPage({
                           evidenceCitations={questionView.question.geminiAnswer.evidenceCitations as EvidenceCitationDisplay[] | null}
                           whyOthersWrong={questionView.question.geminiAnswer.whyOthersWrong}
                           correctAnswer={questionView.question.geminiAnswer.correctAnswer}
-                          acceptedAnswers={questionView.question.acceptedAnswers}
+                          acceptedAnswers={effectiveAcceptedAnswers(questionView.question)}
                           userChoice={questionView.userChoice}
                           options={[
                             { key: "A", text: questionView.question.optionA },

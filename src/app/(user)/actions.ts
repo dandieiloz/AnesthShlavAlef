@@ -9,6 +9,7 @@ import { ProfileSchema } from "@/app/onboarding/schema";
 import { getContentLocale } from "@/lib/locale";
 import { getTranslatedFields } from "@/lib/translate";
 import { questionAccessWhere, assertCanAccessQuestion, hasUsableAnswerWhere } from "@/lib/plan";
+import { effectiveAcceptedAnswers } from "@/lib/question-availability";
 import { addQuestionReply, editReply, deleteReply } from "@/lib/forum";
 import { OFFICIAL_EXAM_SOURCE } from "@/lib/hospitals";
 import { getScoreById } from "@/lib/scores/registry";
@@ -339,6 +340,7 @@ export async function recordAttemptAction(input: {
       select: {
         correctAnswer: true,
         acceptedAnswers: true,
+        notInEdition: true,
         geminiAnswer: { select: { correctAnswer: true } },
       },
     }),
@@ -357,7 +359,7 @@ export async function recordAttemptAction(input: {
   ]);
   const correctAnswer = q?.geminiAnswer?.correctAnswer ?? q?.correctAnswer ?? null;
   if (!correctAnswer) throw new Error("No cached answer for question");
-  const accepted: Choice[] = q?.acceptedAnswers ?? [];
+  const accepted: Choice[] = q ? effectiveAcceptedAnswers(q) : [];
   const isCorrect = data.chosen === correctAnswer || accepted.includes(data.chosen as Choice);
 
   if (!recent) {
@@ -429,6 +431,7 @@ export async function submitFullQuizAction(input: {
       select: {
         id: true,
         acceptedAnswers: true,
+        notInEdition: true,
         geminiAnswer: { select: { correctAnswer: true } },
       },
     }),
@@ -441,7 +444,7 @@ export async function submitFullQuizAction(input: {
   const acceptedById = new Map<number, Set<Choice>>();
   for (const q of questions) {
     if (!q.geminiAnswer) continue;
-    const set = new Set<Choice>([q.geminiAnswer.correctAnswer, ...q.acceptedAnswers]);
+    const set = new Set<Choice>([q.geminiAnswer.correctAnswer, ...effectiveAcceptedAnswers(q)]);
     acceptedById.set(q.id, set);
   }
   const alreadyRecorded = new Set(existing.map((a) => a.questionId));
@@ -792,9 +795,10 @@ export async function loadQuestionAttemptAction(
     imageUrl: q.imageUrl,
     imageAlt: q.imageAlt,
     videoUrl: q.videoUrl,
+    notInEdition: q.notInEdition,
     answer: {
       correctAnswer: (g?.correctAnswer ?? q.correctAnswer!) as Choice,
-      acceptedAnswers: (q.acceptedAnswers ?? []) as Choice[],
+      acceptedAnswers: effectiveAcceptedAnswers(q),
       explanation: g ? (ansFields.explanation || g.explanation) : "",
       whyOthersWrong: g ? (ansFields.whyOthersWrong || g.whyOthersWrong) : "",
       evidenceCitations: g

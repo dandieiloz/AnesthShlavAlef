@@ -223,8 +223,13 @@ export function QuestionsFilters({ chapters }: { chapters: Chapter[] }) {
           defaultValue={params.get("status") ?? ""}
           className="rounded border p-2 text-sm bg-background text-foreground"
         >
-          <option value="">פעילות</option>
-          <option value="disabled">מושבתות</option>
+          <option value="">פעילות (לא מושבתות ידנית)</option>
+          <option value="visible">זמינות ללומדים</option>
+          <option value="hidden">מוסתרות מלומדים (לא מושבתות ידנית)</option>
+          <option value="auto-disabled">הושבתו אוטומטית</option>
+          <option value="missing-image">מפנות לאיור שלא צורף</option>
+          <option value="not-in-edition">לא ב-Miller 10</option>
+          <option value="disabled">מושבתות ידנית</option>
           <option value="all">הכל</option>
         </select>
       </div>
